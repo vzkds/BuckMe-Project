@@ -1,6 +1,6 @@
 //! Bills: every month with bills and the bills of the selected month.
 
-use super::home::{card_button, month_name, installments};
+use super::home::{bill_count, card_button, month_heading};
 use super::*;
 
 impl FinApp {
@@ -32,7 +32,7 @@ impl FinApp {
                 let r = take_row(ui, 66.0);
                 let r = Rect::from_min_max(r.min, pos2(r.right() - 6.0, r.bottom()));
                 let sel = ym == self.month;
-                let resp = card_button(ui, r, ("bill_month", ym), format!("Contas de {}", month_label(ym)));
+                let resp = card_button(ui, r, ("bill_month", ym), t!("Bills of {month}", month = month_label(ym)));
                 if sel {
                     card_bg(ui, r, p.tint, egui::Stroke::new(1.0, p.sub));
                 }
@@ -45,9 +45,9 @@ impl FinApp {
                     self.focus_month = false;
                 }
                 let x = r.left() + 18.0;
-                month_name(ui, pos2(x, r.center().y - 20.0), ym, 15.0);
-                text_at(ui, pos2(x, r.center().y + 3.0), egui::Align2::LEFT_TOP, installments(f.installments), 12.0, 480.0, p.sub);
-                let (t, color) = if f.installments > 0 && f.open_count == 0 { ("Paga".to_string(), p.good) } else { (money_text(f.missing()), p.ink) };
+                month_heading(ui, pos2(x, r.center().y - 20.0), ym, 15.0);
+                text_at(ui, pos2(x, r.center().y + 3.0), egui::Align2::LEFT_TOP, bill_count(f.installments), 12.0, 480.0, p.sub);
+                let (t, color) = if f.installments > 0 && f.open_count == 0 { (t!("Paid").to_string(), p.good) } else { (money_text(f.missing()), p.ink) };
                 text_at(ui, pos2(r.right() - 16.0, r.center().y), egui::Align2::RIGHT_CENTER, t, 14.5, 640.0, color);
                 ui.add_space(8.0);
             }
@@ -68,14 +68,14 @@ impl FinApp {
         text_at(&c, pos2(head.left(), head.center().y), egui::Align2::LEFT_CENTER, month_label(self.month), 19.0, 650.0, p.ink);
         let mut b = child(&mut c, head, Layout::right_to_left(Align::Center));
         b.spacing_mut().item_spacing.x = 8.0;
-        let new_version = ActionButton::new(Btn::Primary, "Conta a pagar").icon(Icon::Plus).show(&mut b).clicked();
-        let all_rows = f.open_count > 1 && ActionButton::new(Btn::Default, "Pagar todas").icon(Icon::Check).show(&mut b).clicked();
+        let new_bill = ActionButton::new(Btn::Primary, t!("Bill to pay")).icon(Icon::Plus).show(&mut b).clicked();
+        let all_rows = f.open_count > 1 && ActionButton::new(Btn::Default, t!("Pay all")).icon(Icon::Check).show(&mut b).clicked();
         c.add_space(12.0);
         let r = take_row(&mut c, 42.0);
         for (r, (label, v, color)) in split_cols(r, &[1.0, 1.0, 1.0], 12.0).into_iter().zip([
-            ("Falta pagar", f.missing(), p.ink),
-            ("Já pago", f.paid, p.good),
-            ("Valor total", f.total, p.ink),
+            (t!("To pay"), f.missing(), p.ink),
+            (t!("Already paid"), f.paid, p.good),
+            (t!("Full amount"), f.total, p.ink),
         ]) {
             let a = text_at(&c, r.min, egui::Align2::LEFT_TOP, label, 12.0, 500.0, p.sub);
             text_at(&c, pos2(r.left(), a.bottom() + 2.0), egui::Align2::LEFT_TOP, money_text(v), 18.0, 650.0, color);
@@ -90,14 +90,14 @@ impl FinApp {
         let mut open = None;
         if accounts.is_empty() {
             c.add_space(40.0);
-            c.vertical_centered(|ui| ui.label(rt("Nenhuma conta neste mês.", 13.5, 450.0, p.sub)));
+            c.vertical_centered(|ui| ui.label(rt(t!("No bills this month."), 13.5, 450.0, p.sub)));
         }
         egui::ScrollArea::vertical().id_salt(("accounts", self.month)).auto_shrink([false; 2]).show(&mut c, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for t in accounts {
                 let r = take_row(ui, 54.0);
                 let r = Rect::from_min_max(r.min, pos2(r.right() - 8.0, r.bottom()));
-                let resp = row_as_button(ui, r, t.id, &format!("Abrir {}", t.description));
+                let resp = row_as_button(ui, r, t.id, &t!("Open {name}", name = t.description));
                 if resp.hovered() || resp.has_focus() {
                     ui.painter().rect_filled(r, egui::CornerRadius::ZERO, p.soft);
                 }
@@ -107,18 +107,18 @@ impl FinApp {
                 hline(ui, r.top(), r.left(), r.right());
                 let mut d = child(ui, r, Layout::right_to_left(Align::Center));
                 d.spacing_mut().item_spacing.x = 2.0;
-                if icon_button(&mut d, Icon::Trash2, &format!("Excluir {}", t.description), true).clicked() {
+                if icon_button(&mut d, Icon::Trash2, &t!("Delete {name}", name = t.description), true).clicked() {
                     open = Some(Dialog::Confirm(Confirm::DeleteTx(t.id)));
                 }
-                if icon_button(&mut d, Icon::Pencil, &format!("Editar {}", t.description), false).clicked() {
+                if icon_button(&mut d, Icon::Pencil, &t!("Edit {name}", name = t.description), false).clicked() {
                     open = Some(Dialog::Tx(TxForm::edit(t)));
                 }
                 d.add_space(6.0);
                 if t.to_pay() {
-                    if ActionButton::new(Btn::Inc, "Pagar").w(84.0).h(32.0).show(&mut d).clicked() {
+                    if ActionButton::new(Btn::Inc, t!("Pay")).w(84.0).h(32.0).show(&mut d).clicked() {
                         pay = Some(t.id);
                     }
-                } else if ActionButton::new(Btn::Default, "Desfazer").w(84.0).h(32.0).show(&mut d).on_hover_text("Volta a ficar como não paga").clicked() {
+                } else if ActionButton::new(Btn::Default, t!("Undo")).w(84.0).h(32.0).show(&mut d).on_hover_text(t!("Marks it as unpaid again")).clicked() {
                     undo = Some(t.id);
                 }
                 d.add_space(10.0);
@@ -128,16 +128,16 @@ impl FinApp {
                 let mut m = top_down(ui, middle);
                 m.spacing_mut().item_spacing.y = 1.0;
                 let (when, color) = match t.paid_on {
-                    Some(d) => (format!("Pago em {}", format_date(d)), p.good),
-                    None if t.date < today => (format!("Venceu em {}", format_date(t.date)), p.warn),
-                    None if t.date == today => ("Vence hoje".into(), p.warn),
-                    None => (format!("Vence em {}", format_date(t.date)), p.sub),
+                    Some(d) => (t!("Paid on {date}", date = format_date(d)), p.good),
+                    None if t.date < today => (t!("Was due on {date}", date = format_date(t.date)), p.warn),
+                    None if t.date == today => (t!("Due today").into(), p.warn),
+                    None => (t!("Due on {date}", date = format_date(t.date)), p.sub),
                 };
                 m.add(egui::Label::new(rt(t.description.as_str(), 13.5, 580.0, p.ink)).truncate().selectable(false));
                 m.add(egui::Label::new(rt(format!("{when} · {}", self.data.category_name(t.category_id)), 12.0, 460.0, color)).truncate().selectable(false));
             }
         });
-        if new_version {
+        if new_bill {
             self.new_bill();
         }
         if all_rows {
@@ -151,7 +151,7 @@ impl FinApp {
             if let Some(t) = self.data.transactions.iter_mut().find(|t| t.id == id) {
                 t.paid_on = None;
                 let name = t.description.clone();
-                self.set_status(format!("{name} voltou para a pagar."), false);
+                self.set_status(t!("{name} is unpaid again.", name = name), false);
                 self.dirty = true;
             }
         }

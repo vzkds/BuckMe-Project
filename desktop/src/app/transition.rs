@@ -368,8 +368,8 @@ mod tests {
             let mut before = from.0;
             for q in 0..=30 {
                 let (a, b) = segment(from, target, q as f32 / 30.0 * SLIDE);
-                assert!((39.9..=49.0).contains(&(b - a)), "tamanho {} no quadro {q}", b - a);
-                assert!(if target.0 > from.0 { a >= before - 5.0 } else { a <= before + 0.1 }, "voltou no quadro {q}");
+                assert!((39.9..=49.0).contains(&(b - a)), "size {} at frame {q}", b - a);
+                assert!(if target.0 > from.0 { a >= before - 5.0 } else { a <= before + 0.1 }, "went back at frame {q}");
                 before = a;
             }
         }

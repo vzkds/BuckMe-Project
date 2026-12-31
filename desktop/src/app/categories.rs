@@ -8,19 +8,19 @@ use crate::model::{without_accents, Limit};
 use std::collections::HashMap;
 
 const COLS_EXPENSE: [Col; 6] = [
-    col("Categoria", 196.0),
-    col_n("Gasto no mês", 170.0),
-    col_n("Limite mensal", 171.0),
-    col_n("Uso do limite", 250.0),
-    col("Situação", 190.0),
-    col_r("Ações", 93.0),
+    col(key!("Category"), 196.0),
+    col_n(key!("Spent in the month"), 170.0),
+    col_n(key!("Monthly limit"), 171.0),
+    col_n(key!("Limit used"), 250.0),
+    col(key!("Status"), 190.0),
+    col_r(key!("Actions"), 93.0),
 ];
 
 const COLS_INCOME: [Col; 4] = [
-    col("Categoria", 330.0),
-    col_n("Recebido no mês", 300.0),
-    col_n("Lançamentos", 300.0),
-    col_r("Ações", 93.0),
+    col(key!("Category"), 330.0),
+    col_n(key!("Received in the month"), 300.0),
+    col_n(key!("Transactions"), 300.0),
+    col_r(key!("Actions"), 93.0),
 ];
 
 /// Bar with how much of the limit was used.
@@ -72,16 +72,15 @@ impl FinApp {
                 hero: true,
                 icon: Icon::ChartPie,
                 tile: TileKind::Hero,
-                label: "Limite do mês",
+                label: t!("Limit of the month"),
                 value: limit,
                 hint: match leftover {
-                    0 if n_lim == 1 => "1 categoria com limite".into(),
-                    0 => format!("{n_lim} categorias com limite"),
-                    s if s > 0 => format!("Com {} que sobraram de antes", format_money(s)),
-                    s => format!("Sem {} que passaram antes", format_money(-s)),
+                    0 => tn!(n_lim, "{n} category with a limit", "{n} categories with a limit"),
+                    s if s > 0 => t!("With {amount} left over from before", amount = format_money(s)),
+                    s => t!("Without {amount} overspent before", amount = format_money(-s)),
                 },
                 hint_bad: false,
-                actions: &[(Btn::White, Icon::SlidersHorizontal, "Ajustar limites")],
+                actions: &[(Btn::White, Icon::SlidersHorizontal, t!("Adjust limits"))],
             },
         );
         let a1 = self.metric_card(
@@ -91,15 +90,15 @@ impl FinApp {
                 hero: false,
                 icon: Icon::ArrowUpRight,
                 tile: TileKind::Brand,
-                label: "Total utilizado",
+                label: t!("Total used"),
                 value: used,
-                hint: format!("{ratio}% do limite do mês"),
+                hint: t!("{percent}% of the month limit", percent = ratio),
                 hint_bad: false,
-                actions: &[(Btn::Transfer, Icon::ArrowLeftRight, "Ver todas as despesas")],
+                actions: &[(Btn::Transfer, Icon::ArrowLeftRight, t!("See all expenses"))],
             },
         );
-        let over_actions = [(Btn::Out, Icon::ChartPie, "Ver excessos")];
-        let ok_actions = [(Btn::Inc, Icon::ChartPie, "Ver limites")];
+        let over_actions = [(Btn::Out, Icon::ChartPie, t!("See what went over"))];
+        let ok_actions = [(Btn::Inc, Icon::ChartPie, t!("See limits"))];
         let a2 = self.metric_card(
             ui,
             cols[2],
@@ -107,12 +106,11 @@ impl FinApp {
                 hero: false,
                 icon: Icon::Wallet,
                 tile: if left < 0 { TileKind::Bad } else { TileKind::Good },
-                label: if left < 0 { "Passou do limite" } else { "Ainda posso gastar" },
+                label: if left < 0 { t!("Over the limit") } else { t!("I can still spend") },
                 value: left.abs(),
                 hint: match over {
-                    0 => "Nenhum limite ultrapassado".into(),
-                    1 => "1 categoria acima do limite".into(),
-                    n => format!("{n} categorias acima do limite"),
+                    0 => t!("No limit was passed").into(),
+                    n => tn!(n, "{n} category over the limit", "{n} categories over the limit"),
                 },
                 hint_bad: over > 0,
                 actions: if over > 0 { &over_actions } else { &ok_actions },
@@ -150,14 +148,14 @@ impl FinApp {
         self.cat_sorting.apply(&mut list, |_, (id, name, ..), column| {
             let of_limit = |f: fn(&Limit) -> i64| limited.get(id).map_or(SortKey::Nothing, |l| SortKey::Number(f(l)));
             match column {
-                "Categoria" => SortKey::text(name),
-                "Gasto no mês" => SortKey::Number(spent_of(*id)),
-                "Recebido no mês" => SortKey::Number(received.get(&Some(*id)).copied().unwrap_or(0)),
-                "Lançamentos" => SortKey::Number(counts.get(&Some(*id)).copied().unwrap_or(0) as i64),
-                "Limite mensal" => of_limit(|l| l.total()),
-                "Uso do limite" => of_limit(|l| l.percent()),
+                "Category" => SortKey::text(name),
+                "Spent in the month" => SortKey::Number(spent_of(*id)),
+                "Received in the month" => SortKey::Number(received.get(&Some(*id)).copied().unwrap_or(0)),
+                "Transactions" => SortKey::Number(counts.get(&Some(*id)).copied().unwrap_or(0) as i64),
+                "Monthly limit" => of_limit(|l| l.total()),
+                "Limit used" => of_limit(|l| l.percent()),
                 // from worst to best: the most exceeded, the ones near the end, the ones with room
-                "Situação" => of_limit(|l| l.status() as i64 * 1_000_000_000_000 + l.left_over()),
+                "Status" => of_limit(|l| l.status() as i64 * 1_000_000_000_000 + l.left_over()),
                 _ => SortKey::Nothing,
             }
         });
@@ -184,9 +182,9 @@ impl FinApp {
             let tr = take_row(ui, 39.0);
             tabs = tr.bottom();
             let mut lft = child(ui, tr, Layout::left_to_right(Align::Center));
-            tab_click = segment(&mut lft, &["Com limite", "Despesas", "Receitas", "Acima do limite"], tab, SegStyle::Brand, None, small);
+            tab_click = segment(&mut lft, &[t!("With a limit"), t!("Money out"), t!("Money in"), t!("Over the limit")], tab, SegStyle::Brand, None, small);
             let mut rgt = child(ui, tr, Layout::right_to_left(Align::Center));
-            search_box(&mut rgt, &mut search, "Buscar categoria", l.vw(19.0).clamp(188.0, 340.0));
+            search_box(&mut rgt, &mut search, t!("Search categories"), l.vw(19.0).clamp(188.0, 340.0));
             ui.add_space(if l.tiny() { 10.0 } else { 16.0 });
 
             let cols: &[Col] = if tab == 2 { &COLS_INCOME } else { &COLS_EXPENSE };
@@ -199,12 +197,12 @@ impl FinApp {
                 ui.add_space(50.0);
                 ui.vertical_centered(|ui| {
                     let msg = match tab {
-                        0 if q.is_empty() => "Nenhuma categoria com limite. Use \"Ajustar limites\" ou a aba Despesas.",
-                        3 if q.is_empty() => "Nenhuma categoria acima do limite neste mês.",
-                        _ => "Nenhuma categoria encontrada.",
+                        0 if q.is_empty() => t!("No category has a limit. Use “Adjust limits” or the Money out tab."),
+                        3 if q.is_empty() => t!("No category over the limit this month."),
+                        _ => t!("No category found."),
                     };
                     ui.label(rt(msg, 13.0, 450.0, p.sub));
-                    if !q.is_empty() && ActionButton::new(Btn::Link, "Limpar busca").show(ui).clicked() {
+                    if !q.is_empty() && ActionButton::new(Btn::Link, t!("Clear search")).show(ui).clicked() {
                         clear = true;
                     }
                 });
@@ -222,17 +220,17 @@ impl FinApp {
                         dot(ui, color32(*color));
                         let r = ui
                             .add(egui::Label::new(rt(name.as_str(), fs, 590.0, p.ink)).truncate().sense(Sense::click()))
-                            .on_hover_text("Ver lançamentos")
+                            .on_hover_text(t!("See transactions"))
                             .on_hover_cursor(CursorIcon::PointingHand);
                         if r.clicked() {
                             goto = Some((id, kind));
                         }
                     } else if i == last {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if icon_button(ui, Icon::Trash2, &format!("Excluir {name}"), true).clicked() {
+                        if icon_button(ui, Icon::Trash2, &t!("Delete {name}", name = name), true).clicked() {
                             del = Some(id);
                         }
-                        if icon_button(ui, Icon::Pencil, &format!("Editar {name}"), false).clicked() {
+                        if icon_button(ui, Icon::Pencil, &t!("Edit {name}", name = name), false).clicked() {
                             edit = Some((id, false));
                         }
                     } else if tab == 2 {
@@ -250,15 +248,15 @@ impl FinApp {
                                 cell_text(ui, format_money(n), fs, 650.0, if own_limit.is_some_and(|l| l.left_over() < 0) { p.bad } else { p.ink });
                             }
                             2 => {
-                                let txt = if lim > 0 { format_money(lim) } else { "+ Definir limite".to_string() };
+                                let txt = if lim > 0 { format_money(lim) } else { format!("+ {}", t!("Set a limit")) };
                                 if ActionButton::new(Btn::Link, &txt).font(fs).pad(0.0).show(ui).clicked() {
                                     edit = Some((id, true));
                                 }
                                 if let Some(l) = own_limit.filter(|l| l.leftover != 0) {
-                                    let (color, tip) = if l.leftover > 0 { (p.good, "Sobrou dos meses anteriores") } else { (p.bad, "Passou nos meses anteriores") };
+                                    let (color, tip) = if l.leftover > 0 { (p.good, t!("Left over from previous months")) } else { (p.bad, t!("Overspent in previous months")) };
                                     ui.add_space(if small { -4.0 } else { 6.0 });
                                     let t = signed_money_text(l.leftover);
-                                    let t = if small { t.replacen(&format!("{} ", crate::exchange::main_currency().symbol), "", 1) } else { t };
+                                    let t = if small { t.replacen(crate::exchange::main_currency().symbol(), "", 1).trim().replace("  ", " ") } else { t };
                                     ui.label(rt(t, fs - 1.0, 560.0, color)).on_hover_text(tip);
                                 }
                             }
@@ -277,12 +275,12 @@ impl FinApp {
                             }
                             _ => {
                                 let (txt, c) = match own_limit {
-                                    None => ("Sem limite".to_string(), p.sub),
+                                    None => (t!("No limit").to_string(), p.sub),
                                     Some(l) => {
                                         let t = match l.left_over() {
-                                            0 => "Acabou".to_string(),
-                                            v if v < 0 => format!("Passou {}", format_money(-v)),
-                                            v => format!("Restam {}", format_money(v)),
+                                            0 => t!("All used").to_string(),
+                                            v if v < 0 => t!("{amount} over", amount = format_money(-v)),
+                                            v => t!("{amount} left", amount = format_money(v)),
                                         };
                                         (t, colors(&p, l.status()).0)
                                     }
@@ -296,8 +294,7 @@ impl FinApp {
             ui.add_space(9.0);
             let total = list.len();
             pager(ui, &mut page, pages, |ui| {
-                let s = if total == 1 { "1 categoria".to_string() } else { format!("{total} categorias") };
-                ui.label(rt(s, 12.0, 450.0, p.sub));
+                ui.label(rt(tn!(total, "{n} category", "{n} categories"), 12.0, 450.0, p.sub));
             });
         });
         if search != search_before {

@@ -1,16 +1,16 @@
 //! Transactions: balance, income and expenses of the month, CSV, search, filters and paginated table.
 
 use super::*;
-use crate::model::without_accents;
+use crate::model::{payment_name, without_accents};
 
 const COLS: [Col; 7] = [
-    col_n("Data", 149.0),
-    col("Descrição", 250.0),
-    col("Categoria", 210.0),
-    col("Conta", 129.0),
-    col("Pagamento", 131.0),
-    col_n("Valor", 138.0),
-    col_r("Ações", 93.0),
+    col_n(key!("Date"), 149.0),
+    col(key!("Description"), 250.0),
+    col(key!("Category"), 210.0),
+    col(key!("Account"), 129.0),
+    col(key!("Payment"), 131.0),
+    col_n(key!("Amount"), 138.0),
+    col_r(key!("Actions"), 93.0),
 ];
 
 /// Metric card (Transactions and Categories). Returns the index of the clicked action.
@@ -130,7 +130,7 @@ impl FinApp {
         ((free / row_h).floor() as usize).max(3)
     }
 
-    pub(super) fn tx_count(&mut self, ui: &mut Ui) {
+    pub(super) fn transactions_page(&mut self, ui: &mut Ui) {
         let p = pal(ui);
         let l = self.lay;
         let top0 = ui.cursor().top();
@@ -138,7 +138,7 @@ impl FinApp {
         let (inc, exp) = self.data.month_totals(ym);
         let count = |k: Kind| self.data.transactions.iter().filter(|t| t.ym() == ym && t.kind == k).count();
         let (n_inc, n_exp) = (count(Kind::Income), count(Kind::Expense));
-        let plural = |n: usize| if n == 1 { "1 lançamento".to_string() } else { format!("{n} lançamentos") };
+        let plural = |n: usize| tn!(n, "{n} transaction", "{n} transactions");
 
         // ---------------------------------------------------------- cards
         let row = take_row(ui, self.metric_row_h());
@@ -150,11 +150,11 @@ impl FinApp {
                 hero: true,
                 icon: Icon::Scale,
                 tile: TileKind::Hero,
-                label: "Saldo do mês",
+                label: t!("Balance of the month"),
                 value: inc - exp,
-                hint: format!("{} em {}", plural(n_inc + n_exp), MONTHS[(ym.1 - 1) as usize].to_lowercase()),
+                hint: t!("{transactions} in {month}", transactions = plural(n_inc + n_exp), month = month_in_text(ym.1)),
                 hint_bad: false,
-                actions: &[(Btn::White, Icon::Download, "Exportar CSV"), (Btn::Glass, Icon::Upload, "Importar CSV")],
+                actions: &[(Btn::White, Icon::Download, t!("Export CSV")), (Btn::Glass, Icon::Upload, t!("Import CSV"))],
             },
         );
         let a1 = self.metric_card(
@@ -164,11 +164,11 @@ impl FinApp {
                 hero: false,
                 icon: Icon::ArrowDownLeft,
                 tile: TileKind::Good,
-                label: "Receitas",
+                label: t!("Money in"),
                 value: inc,
                 hint: plural(n_inc),
                 hint_bad: false,
-                actions: &[(Btn::Inc, Icon::Plus, "Receita")],
+                actions: &[(Btn::Inc, Icon::Plus, t!("Income"))],
             },
         );
         let a2 = self.metric_card(
@@ -178,11 +178,11 @@ impl FinApp {
                 hero: false,
                 icon: Icon::ArrowUpRight,
                 tile: TileKind::Bad,
-                label: "Despesas",
+                label: t!("Money out"),
                 value: exp,
                 hint: plural(n_exp),
                 hint_bad: false,
-                actions: &[(Btn::Out, Icon::Plus, "Despesa")],
+                actions: &[(Btn::Out, Icon::Plus, t!("Expense"))],
             },
         );
         match a0 {
@@ -217,12 +217,12 @@ impl FinApp {
             .collect();
         rows.sort_by(|a, b| b.date.cmp(&a.date).then(b.id.cmp(&a.id)));
         self.tx_sorting.apply(&mut rows, |i, t, column| match column {
-            "Data" => SortKey::Number(-(i as i64)),
-            "Descrição" => SortKey::text(&t.description),
-            "Categoria" => SortKey::text(&self.data.category_name(t.category_id)),
-            "Conta" => SortKey::text(&self.data.account_name(t.account_id)),
-            "Pagamento" => SortKey::text(&t.payment),
-            "Valor" => SortKey::Number(t.signed()),
+            "Date" => SortKey::Number(-(i as i64)),
+            "Description" => SortKey::text(&t.description),
+            "Category" => SortKey::text(&self.data.category_name(t.category_id)),
+            "Account" => SortKey::text(&self.data.account_name(t.account_id)),
+            "Payment" => SortKey::text(payment_name(&t.payment)),
+            "Amount" => SortKey::Number(t.signed()),
             _ => SortKey::Nothing,
         });
         let filtered = self.filter_kind.is_some()
@@ -261,14 +261,14 @@ impl FinApp {
                 Some(Kind::Income) => 1,
                 Some(Kind::Expense) => 2,
             };
-            kind_click = segment(&mut left, &["Todos", "Receitas", "Despesas"], sel, SegStyle::Brand, None, l.w < 1160.0);
+            kind_click = segment(&mut left, &[t!("All"), t!("Money in"), t!("Money out")], sel, SegStyle::Brand, None, l.w < 1160.0);
             let mut right = child(ui, tr, Layout::right_to_left(Align::Center));
             right.spacing_mut().item_spacing.x = if l.w < 1160.0 { 7.0 } else { 12.0 };
-            let label = if advanced { "Filtros •" } else { "Filtros" };
+            let label = &if advanced { format!("{} •", t!("Filters")) } else { t!("Filters").to_string() };
             if ActionButton::new(Btn::Default, label).icon(Icon::SlidersHorizontal).show(&mut right).clicked() {
                 open_filters = true;
             }
-            search_box(&mut right, &mut search, "Buscar lançamento", l.vw(19.0).clamp(188.0, 340.0));
+            search_box(&mut right, &mut search, t!("Search transactions"), l.vw(19.0).clamp(188.0, 340.0));
             ui.add_space(if l.tiny() { 10.0 } else { 16.0 });
 
             let t = Table::new(ui, &COLS, row_h, l.w < 1160.0);
@@ -279,8 +279,8 @@ impl FinApp {
             if rows.is_empty() {
                 ui.add_space(50.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(rt("Nenhum lançamento encontrado.", 13.0, 450.0, p.sub));
-                    if filtered && ActionButton::new(Btn::Link, "Limpar filtros").show(ui).clicked() {
+                    ui.label(rt(t!("No transactions found."), 13.0, 450.0, p.sub));
+                    if filtered && ActionButton::new(Btn::Link, t!("Clear filters")).show(ui).clicked() {
                         clear = true;
                     }
                 });
@@ -288,12 +288,12 @@ impl FinApp {
                 return;
             }
             for tx in rows.iter().skip(page * per_page).take(per_page) {
-                let open = t.clickable_row(ui, tx.id, editing == Some(tx.id), &format!("Abrir {}", tx.description), |i, ui| match i {
+                let open = t.clickable_row(ui, tx.id, editing == Some(tx.id), &t!("Open {name}", name = tx.description), |i, ui| match i {
                     0 => {
                         cell_text(ui, format_date(tx.date), fs, 420.0, p.text);
                     }
                     1 => {
-                        let name = if tx.to_pay() { format!("{} · a pagar", tx.description) } else { tx.description.clone() };
+                        let name = if tx.to_pay() { format!("{} · {}", tx.description, t!("unpaid")) } else { tx.description.clone() };
                         let r = cell_text(ui, name, fs, 630.0, p.ink);
                         if !tx.notes.is_empty() {
                             r.on_hover_text(tx.notes.as_str());
@@ -308,7 +308,7 @@ impl FinApp {
                         cell_text(ui, self.data.account_name(tx.account_id), fs, 420.0, p.text);
                     }
                     4 => {
-                        let pg = if tx.payment.is_empty() { "—" } else { tx.payment.as_str() };
+                        let pg = if tx.payment.is_empty() { "—" } else { payment_name(&tx.payment) };
                         cell_text(ui, pg, fs, 420.0, p.text);
                     }
                     5 => {
@@ -317,10 +317,10 @@ impl FinApp {
                     }
                     _ => {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if icon_button(ui, Icon::Trash2, &format!("Excluir {}", tx.description), true).clicked() {
+                        if icon_button(ui, Icon::Trash2, &t!("Delete {name}", name = tx.description), true).clicked() {
                             del = Some(tx.id);
                         }
-                        if icon_button(ui, Icon::Pencil, &format!("Editar {}", tx.description), false).clicked() {
+                        if icon_button(ui, Icon::Pencil, &t!("Edit {name}", name = tx.description), false).clicked() {
                             edit = Some(tx.id);
                         }
                     }
@@ -333,12 +333,12 @@ impl FinApp {
             let total = rows.len();
             let balance: i64 = rows.iter().map(|t| t.signed()).sum();
             pager(ui, &mut page, pages, |ui| {
-                let mut s = if total == 1 { "1 lançamento".to_string() } else { format!("{total} lançamentos") };
+                let mut s = plural(total);
                 if filtered {
-                    s.push_str(&format!(" · Saldo {}", money_text(balance)));
+                    s.push_str(&format!(" · {} {}", t!("Balance"), money_text(balance)));
                 }
                 ui.label(rt(s, 12.0, 450.0, p.sub));
-                if filtered && ActionButton::new(Btn::Link, "Limpar filtros").show(ui).clicked() {
+                if filtered && ActionButton::new(Btn::Link, t!("Clear filters")).show(ui).clicked() {
                     clear = true;
                 }
             });

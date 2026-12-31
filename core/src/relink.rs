@@ -4,7 +4,8 @@
 
 use crate::model::{Data, Transaction, Transfer};
 use crate::sync::{Delta, DataDiff, Line};
-use crate::util::{money_text, signed_money_text, format_date};
+use crate::t;
+use crate::util::{format_date, money_text, signed_money_text};
 
 /// A waiting change, ready to show.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,16 +34,11 @@ fn amount(t: &Transaction) -> String {
     signed_money_text(t.signed())
 }
 
-fn movement(t: &Transfer) -> String {
-    let name = t.description.trim();
-    if name.is_empty() { t.kind_label().into() } else { name.into() }
-}
-
 fn collect_rows<T: Line>(items: &mut Vec<Item>, d: &Delta<T>, before: &[T], name: impl Fn(&T) -> String, detail: impl Fn(&T) -> String) {
-    let item = |r: &T, finished_ok: &str| Item { name: name(r), detail: [detail(r).as_str(), finished_ok].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ") };
+    let item = |r: &T, change: &str| Item { name: name(r), detail: [detail(r).as_str(), change].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ") };
     items.extend(d.incoming.iter().map(|r| item(r, "")));
-    items.extend(d.changed_rows.iter().map(|r| item(r, "alterado")));
-    items.extend(before.iter().filter(|r| d.removed.contains(&r.id())).map(|r| item(r, "excluído")));
+    items.extend(d.changed_rows.iter().map(|r| item(r, t!("changed"))));
+    items.extend(before.iter().filter(|r| d.removed.contains(&r.id())).map(|r| item(r, t!("deleted"))));
 }
 
 impl Relink {
@@ -54,17 +50,17 @@ impl Relink {
             return None;
         }
         let mut items = Vec::new();
-        collect_rows(&mut items, &d.tx_count, &base.transactions, |t| t.description.clone(), |t| format!("{} em {}", amount(t), format_date(t.date)));
-        collect_rows(&mut items, &d.movements, &base.transfers, movement, |t| format!("{} em {}", money_text(t.amount_cents), format_date(t.date)));
-        collect_rows(&mut items, &d.accounts, &base.accounts, |a| a.name.clone(), |_| "conta".into());
-        collect_rows(&mut items, &d.categories_page, &base.categories, |c| c.name.clone(), |_| "categoria".into());
+        collect_rows(&mut items, &d.transactions, &base.transactions, |t| t.description.clone(), |t| t!("{amount} on {date}", amount = amount(t), date = format_date(t.date)));
+        collect_rows(&mut items, &d.transfers, &base.transfers, Transfer::name, |t| t!("{amount} on {date}", amount = money_text(t.amount_cents), date = format_date(t.date)));
+        collect_rows(&mut items, &d.accounts, &base.accounts, |a| a.name.clone(), |_| t!("account").into());
+        collect_rows(&mut items, &d.categories, &base.categories, |c| c.name.clone(), |_| t!("category").into());
         if let Some(m) = &d.currency {
-            items.push(Item { name: "Moeda principal".into(), detail: m.clone() });
+            items.push(Item { name: t!("Main currency").into(), detail: m.clone() });
         }
         if let Some(m) = &d.goals {
-            items.push(Item { name: "Metas do mascote".into(), detail: m.map(money_text).join(", ") });
+            items.push(Item { name: t!("Mascot goals").into(), detail: m.map(money_text).join(", ") });
         }
-        let suspects = d.tx_count.incoming.iter().filter_map(|mine| Some(Suspect { mine: mine.clone(), same: same(mine, remote)?.clone() })).collect();
+        let suspects = d.transactions.incoming.iter().filter_map(|mine| Some(Suspect { mine: mine.clone(), same: same(mine, remote)?.clone() })).collect();
         Some(Relink { items, suspects, answered: 0, duplicates: vec![] })
     }
 
@@ -74,14 +70,14 @@ impl Relink {
     }
 
     /// (which, out of how many), starting at 1.
-    pub fn account(&self) -> (usize, usize) {
+    pub fn position(&self) -> (usize, usize) {
         ((self.answered + 1).min(self.suspects.len()), self.suspects.len())
     }
 
     /// Answer to the current doubt: send it to the database, or it is the same transaction.
-    pub fn answer(&mut self, carry: bool) {
+    pub fn answer(&mut self, send: bool) {
         if let Some(id) = self.doubt().map(|s| s.mine.id) {
-            if !carry {
+            if !send {
                 self.duplicates.push(id);
             }
             self.answered += 1;
@@ -132,26 +128,26 @@ mod tests {
     #[test]
     fn same_amount_within_a_day_asks() {
         let mut base = Data::with_defaults();
-        put(&mut base, "Aluguel", 900_00, 5, Kind::Expense);
+        put(&mut base, "Rent", 900_00, 5, Kind::Expense);
         let (mut here, mut bank) = (base.clone(), base.clone());
         assert!(Relink::between(&base, &here, &bank).is_none());
 
-        put(&mut bank, "Outro de 50", 50_00, 11, Kind::Expense);
-        put(&mut bank, "Padaria", 50_00, 10, Kind::Expense);
+        put(&mut bank, "Another 50", 50_00, 11, Kind::Expense);
+        put(&mut bank, "Bakéry", 50_00, 10, Kind::Expense);
         put(&mut bank, "Pix", 70_00, 10, Kind::Income);
-        put(&mut bank, "Longe", 33_00, 7, Kind::Expense);
-        let duplicated = put(&mut here, "padária", 50_00, 10, Kind::Expense);
-        let other = put(&mut here, "Lanche", 50_00, 12, Kind::Expense);
-        put(&mut here, "Saiu, não entrou", 70_00, 10, Kind::Expense);
-        put(&mut here, "Dois dias depois", 33_00, 9, Kind::Expense);
+        put(&mut bank, "Far away", 33_00, 7, Kind::Expense);
+        let duplicated = put(&mut here, "bakery", 50_00, 10, Kind::Expense);
+        let other = put(&mut here, "Snack", 50_00, 12, Kind::Expense);
+        put(&mut here, "Went out, not in", 70_00, 10, Kind::Expense);
+        put(&mut here, "Two days later", 33_00, 9, Kind::Expense);
         here.transactions[0].amount_cents = 950_00;
 
         let mut v = Relink::between(&base, &here, &bank).unwrap();
         assert_eq!(v.items.len(), 5);
-        assert_eq!(v.items[4], Item { name: "Aluguel".into(), detail: "\u{2212} R$ 950,00 em 05/12/2026 · alterado".into() });
-        assert_eq!(v.account(), (1, 2));
+        assert_eq!(v.items[4], Item { name: "Rent".into(), detail: "\u{2212} R$950.00 on 12/05/2026 · changed".into() });
+        assert_eq!(v.position(), (1, 2));
         let s = v.doubt().unwrap();
-        assert_eq!((s.mine.id, s.same.description.as_str()), (duplicated, "Padaria"), "o de nome igual vem primeiro");
+        assert_eq!((s.mine.id, s.same.description.as_str()), (duplicated, "Bakéry"), "the one with the same name comes first");
         v.answer(false);
         assert_eq!(v.doubt().unwrap().mine.id, other);
         v.answer(true);
@@ -170,6 +166,6 @@ mod tests {
         let id = here.new_id();
         here.transfers.push(Transfer { id, date: NaiveDate::from_ymd_opt(2026, 12, 6).unwrap(), from: here.default_account(), to: here.cash_account(), amount_cents: 20_00, description: String::new() });
         let v = Relink::between(&base, &here, &base).unwrap();
-        assert!(v.items[0].detail.ends_with("excluído") && v.items[1].name == "Transferência" && v.doubt().is_none());
+        assert!(v.items[0].detail.ends_with("deleted") && v.items[1].name == "Transfer" && v.doubt().is_none());
     }
 }

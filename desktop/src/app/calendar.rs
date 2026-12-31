@@ -2,7 +2,9 @@
 
 use super::theme::*;
 use super::widgets::*;
+use crate::t;
 use crate::util::*;
+use buckme_core::i18n::formats;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Margin, Popup, PopupCloseBehavior, Rect, Response, Sense,
@@ -53,6 +55,11 @@ fn store(ui: &Ui, id: Id, v: ViewKey) {
     ui.ctx().data_mut(|d| d.insert_temp(id, v));
 }
 
+/// Shows how to write a date, whatever the language.
+pub fn date_example() -> String {
+    NaiveDate::from_ymd_opt(Local::now().year(), 12, 31).map(format_date).unwrap_or_default()
+}
+
 /// Date field: type it, or click and pick from the calendar.
 /// `until_date` is the last day that can be picked.
 pub fn date_field(ui: &mut Ui, text: &mut String, h: f32, until_date: Option<NaiveDate>) {
@@ -60,7 +67,7 @@ pub fn date_field(ui: &mut Ui, text: &mut String, h: f32, until_date: Option<Nai
     let margin_y = ((h - 16.0) / 2.0).max(4.0) as i8;
     let r = ui.add(
         TextEdit::singleline(text)
-            .hint_text(rt("dd/mm/aaaa", 13.0, 400.0, p.sub))
+            .hint_text(rt(date_example(), 13.0, 400.0, p.sub))
             .font(egui::FontId::proportional(13.0))
             .text_color(p.ink)
             .margin(Margin { left: 12, right: 38, top: margin_y, bottom: margin_y })
@@ -71,7 +78,7 @@ pub fn date_field(ui: &mut Ui, text: &mut String, h: f32, until_date: Option<Nai
     let open = Popup::is_id_open(ui.ctx(), id);
     let target = Rect::from_center_size(pos2(r.rect.right() - 20.0, r.rect.center().y), Vec2::splat(28.0));
     let button = ui.interact(target, id.with("button"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Abrir calendário"));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Open the calendar")));
     let color = if open || button.hovered() { p.brand } else { p.sub };
     paint_icon(ui, Icon::CalendarDays, Rect::from_center_size(target.center(), Vec2::splat(16.0)), color);
 
@@ -117,7 +124,7 @@ pub fn choose_month(ui: &Ui, button: &Response, current: YearMonth, account: imp
             top(ui, &mut v);
             let mut chosen = months(ui, &v, current, &account);
             let today = month_from(Local::now().date_naive());
-            if footer(ui, "Mês atual") {
+            if footer(ui, t!("Current month")) {
                 chosen = Some(today);
             }
             store(ui, id, v);
@@ -146,7 +153,7 @@ fn window<'a>(ui: &Ui, near: &Response, id: Id, sql: Option<SetOpenCommand>) -> 
 fn top(ui: &mut Ui, v: &mut ViewKey) {
     let p = pal(ui);
     let r = take_row(ui, 32.0);
-    let (step, before, after) = if v.months { (12, "Ano anterior", "Próximo ano") } else { (1, "Mês anterior", "Próximo mês") };
+    let (step, before, after) = if v.months { (12, t!("Previous year"), t!("Next year")) } else { (1, t!("Previous month"), t!("Next month")) };
     let side = |ui: &mut Ui, x: f32, icon, tip| {
         let mut c = child(ui, Rect::from_min_size(pos2(x, r.top()), Vec2::splat(32.0)), egui::Layout::left_to_right(egui::Align::Center));
         icon_button(&mut c, icon, tip, false).clicked()
@@ -161,7 +168,7 @@ fn top(ui: &mut Ui, v: &mut ViewKey) {
     } else {
         let t = r.shrink2(vec2(40.0, 1.0));
         let b = ui.interact(t, ui.scope_id().with("title"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Escolher o mês"));
+        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Pick the month")));
         if b.hovered() {
             ui.painter().rect_filled(t, CornerRadius::same(8), p.soft);
         }
@@ -231,14 +238,17 @@ fn days(ui: &mut Ui, id: Id, sel: Option<NaiveDate>, until_date: Option<NaiveDat
         }
     } else {
         let (c, r) = body(ui, &v);
-        for (i, letter) in ["D", "S", "T", "Q", "Q", "S", "S"].into_iter().enumerate() {
+        let monday_first = formats().monday_first;
+        for i in 0..7 {
+            let letter = &formats().weekdays[(i + monday_first as usize) % 7];
             let middle = pos2(r.left() + (i as f32 + 0.5) * DAY.x, r.top() + LETTERS / 2.0);
             text_at(&c, middle, Align2::CENTER_CENTER, letter, 11.5, 560.0, p.sub);
         }
         let first = NaiveDate::from_ymd_opt(v.month.0, v.month.1, 1).unwrap_or(today);
-        let home = first - Duration::days(first.weekday().num_days_from_sunday() as i64);
+        let weekday = if monday_first { first.weekday().num_days_from_monday() } else { first.weekday().num_days_from_sunday() };
+        let start = first - Duration::days(weekday as i64);
         for i in 0..42 {
-            let d = home + Duration::days(i as i64);
+            let d = start + Duration::days(i as i64);
             let corner = r.min + vec2((i % 7) as f32 * DAY.x, LETTERS + (i / 7) as f32 * DAY.y);
             let can_spend = until_date.is_none_or(|a| d <= a);
             let checked = sel == Some(d);
@@ -255,7 +265,7 @@ fn days(ui: &mut Ui, id: Id, sel: Option<NaiveDate>, until_date: Option<NaiveDat
             }
         }
     }
-    if footer(ui, "Hoje") {
+    if footer(ui, t!("Today")) {
         chosen = Some(today);
     }
     store(ui, id, v);
@@ -268,13 +278,13 @@ fn months(ui: &mut Ui, v: &ViewKey, sel: YearMonth, account: &dyn Fn(YearMonth) 
     let (c, r) = body(ui, v);
     let size = vec2(WIDTH / 3.0, BODY / 4.0);
     let mut chosen = None;
-    for (i, name) in MONTHS.into_iter().enumerate() {
+    for i in 0..12 {
         let ym = (v.month.0, i as u32 + 1);
         let corner = r.min + vec2((i % 3) as f32 * size.x, (i / 3) as f32 * size.y);
         let checked = ym == sel;
         let mut resp = cell(&c, Rect::from_min_size(corner, size), month_label(ym), checked, ym == today, true);
         let middle = resp.rect.center();
-        text_at(&c, middle, Align2::CENTER_CENTER, name, 13.0, if checked { 650.0 } else { 520.0 }, if checked { p.on_accent } else { p.ink });
+        text_at(&c, middle, Align2::CENTER_CENTER, month_name(ym.1), 13.0, if checked { 650.0 } else { 520.0 }, if checked { p.on_accent } else { p.ink });
         if let Some((color, tip)) = account(ym) {
             c.painter().circle_filled(middle + vec2(0.0, 15.0), 2.5, if checked { p.on_accent } else { color });
             resp = resp.on_hover_text(tip);
@@ -302,7 +312,7 @@ mod tests {
             move |ui, t: &mut Screen| {
                 let ctx = ui.ctx().clone();
                 egui_extras::install_image_loaders(&ctx);
-                let (close, _) = modal(&ctx, "test", "Teste", 440.0, false, |ui| {
+                let (close, _) = modal(&ctx, "test", "Test", 440.0, false, |ui| {
                     date_field(ui, &mut t.text, 42.0, until_date);
                 });
                 t.close |= close;
@@ -318,51 +328,51 @@ mod tests {
 
     #[test]
     fn picking_the_day_with_the_mouse() {
-        let mut j = screen("10/01/2027", None);
+        let mut j = screen("01/10/2027", None);
         j.run_steps(4);
-        assert!(j.query_by_label("20/01/2027").is_none(), "começa fechado");
-        click_on(&mut j, "Abrir calendário");
-        click_on(&mut j, "20/01/2027");
-        assert_eq!(j.state().text, "20/01/2027");
-        assert!(j.query_by_label("20/01/2027").is_none(), "escolheu, fechou");
+        assert!(j.query_by_label("01/20/2027").is_none(), "starts closed");
+        click_on(&mut j, "Open the calendar");
+        click_on(&mut j, "01/20/2027");
+        assert_eq!(j.state().text, "01/20/2027");
+        assert!(j.query_by_label("01/20/2027").is_none(), "picked, closed");
 
         // another month with the arrow, and another year with the title
-        click_on(&mut j, "Abrir calendário");
-        click_on(&mut j, "Próximo mês");
-        click_on(&mut j, "28/02/2027");
-        assert_eq!(j.state().text, "28/02/2027");
-        click_on(&mut j, "Abrir calendário");
-        click_on(&mut j, "Escolher o mês");
-        click_on(&mut j, "Próximo ano");
-        click_on(&mut j, "Fevereiro de 2028");
-        click_on(&mut j, "29/02/2028");
-        assert_eq!(j.state().text, "29/02/2028");
+        click_on(&mut j, "Open the calendar");
+        click_on(&mut j, "Next month");
+        click_on(&mut j, "02/28/2027");
+        assert_eq!(j.state().text, "02/28/2027");
+        click_on(&mut j, "Open the calendar");
+        click_on(&mut j, "Pick the month");
+        click_on(&mut j, "Next year");
+        click_on(&mut j, "February 2028");
+        click_on(&mut j, "02/29/2028");
+        assert_eq!(j.state().text, "02/29/2028");
     }
 
     #[test]
     fn esc_closes_only_the_calendar() {
-        let mut j = screen("texto sem data", None);
+        let mut j = screen("text without a date", None);
         j.run_steps(4);
-        click_on(&mut j, "Abrir calendário");
-        assert!(j.query_by_label("Escolher o mês").is_some(), "abre no mês de hoje");
+        click_on(&mut j, "Open the calendar");
+        assert!(j.query_by_label("Pick the month").is_some(), "opens in the current month");
         j.key_press(egui::Key::Escape);
         j.run_steps(4);
-        assert!(j.query_by_label("Escolher o mês").is_none());
-        assert!(!j.state().close, "a janela de trás continua aberta");
+        assert!(j.query_by_label("Pick the month").is_none());
+        assert!(!j.state().close, "the dialog behind stays open");
         j.key_press(egui::Key::Escape);
         j.run_steps(4);
         assert!(j.state().close);
-        assert_eq!(j.state().text, "texto sem data");
+        assert_eq!(j.state().text, "text without a date");
     }
 
     #[test]
     fn days_after_the_limit_are_blocked() {
-        let mut j = screen("10/01/2027", NaiveDate::from_ymd_opt(2027, 1, 15));
+        let mut j = screen("01/10/2027", NaiveDate::from_ymd_opt(2027, 1, 15));
         j.run_steps(4);
-        click_on(&mut j, "Abrir calendário");
-        click_on(&mut j, "16/01/2027");
-        assert_eq!(j.state().text, "10/01/2027");
-        click_on(&mut j, "15/01/2027");
-        assert_eq!(j.state().text, "15/01/2027");
+        click_on(&mut j, "Open the calendar");
+        click_on(&mut j, "01/16/2027");
+        assert_eq!(j.state().text, "01/10/2027");
+        click_on(&mut j, "01/15/2027");
+        assert_eq!(j.state().text, "01/15/2027");
     }
 }

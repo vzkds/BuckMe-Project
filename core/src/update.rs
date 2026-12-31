@@ -46,12 +46,12 @@ pub struct UpdateChecker(Arc<Mutex<Inner>>);
 
 impl Default for UpdateChecker {
     fn default() -> Self {
-        Self::com(Status::Unknown)
+        Self::with_status(Status::Unknown)
     }
 }
 
 impl UpdateChecker {
-    pub fn com(status: Status) -> Self {
+    pub fn with_status(status: Status) -> Self {
         UpdateChecker(Arc::new(Mutex::new(Inner { status, fetching: false, next_at: None })))
     }
 
@@ -134,7 +134,7 @@ mod tests {
             ("1.1.0", "1.0.9", false),
             ("2.0.0", "1.9.9", false),
         ] {
-            assert_eq!(compare(current, published) == Status::New(published.into()), new_version, "{current} e {published}");
+            assert_eq!(compare(current, published) == Status::New(published.into()), new_version, "{current} and {published}");
         }
         assert!(numbers(VERSION).is_some());
     }
@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(parse_response(r#"{"tag_name":"v1.2.3","name":"BuckMe 1.2.3"}"#).as_deref(), Some("1.2.3"));
         // repository without a published version, or an unusual tag
         assert_eq!(parse_response(r#"{"message":"Not Found"}"#), None);
-        for t in ["teste", "v1.2", "v1.2.3.4", "v1.2.3-beta"] {
+        for t in ["test", "v1.2", "v1.2.3.4", "v1.2.3-beta"] {
             assert_eq!(parse_response(&format!(r#"{{"tag_name":"{t}"}}"#)), None, "{t}");
         }
     }

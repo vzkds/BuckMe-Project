@@ -8,7 +8,7 @@ final class NativeCore {
 
     private NativeCore() {}
 
-    static native void open(String folder, String vault);
+    static native void open(String folder, String vault, String language);
 
     static native String call(String request);
 

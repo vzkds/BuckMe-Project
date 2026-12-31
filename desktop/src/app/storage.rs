@@ -4,6 +4,7 @@
 use super::settings::{height, titled_card, row};
 use super::cloud::{summary, has_records};
 use super::*;
+use buckme_core::i18n::tr;
 use crate::data_file;
 
 /// Height of each "where to save" option.
@@ -47,8 +48,8 @@ fn option(ui: &mut Ui, r: Rect, icon: Icon, title: &str, banknote: &str, marked:
     resp.clicked()
 }
 
-const LOCAL: (&str, &str) = ("Só neste PC", "Funciona sem internet e sem servidor. Para levar ao celular, exporte um arquivo.");
-const ONLINE: (&str, &str) = ("Online", "PC e celular sempre iguais, sozinhos. Precisa de um banco PostgreSQL hospedado por você.");
+const LOCAL: (&str, &str) = (key!("Only on this PC"), key!("Works without internet or a server. To take it to the phone, export a file."));
+const ONLINE: (&str, &str) = ("Online", key!("PC and phone always the same, by themselves. Needs a PostgreSQL database that you host."));
 
 impl FinApp {
     /// Opens Settings on the Data tab.
@@ -73,56 +74,56 @@ impl FinApp {
         let (x, mut y) = (cols[0].x_range(), cols[0].top());
         let connection = self.cloud.summary();
         let lines = 1 + connection.is_some() as usize;
-        titled_card(ui, x, &mut y, "Onde salvar", height(lines) + 2.0 * OPTION_HEIGHT + 24.0, |ui| {
+        titled_card(ui, x, &mut y, t!("Where to save"), height(lines) + 2.0 * OPTION_HEIGHT + 24.0, |ui| {
             let (online, connecting) = (self.cloud.online(), self.cloud.connecting());
             let r = take_row(ui, OPTION_HEIGHT);
-            if option(ui, r, Icon::House, LOCAL.0, LOCAL.1, !online && !connecting) && online && !connecting {
+            if option(ui, r, Icon::House, tr(LOCAL.0), tr(LOCAL.1), !online && !connecting) && online && !connecting {
                 self.go_local();
             }
             ui.add_space(10.0);
             let r = take_row(ui, OPTION_HEIGHT);
-            let banknote = if connecting { "Conectando ao seu banco de dados…" } else { ONLINE.1 };
-            if option(ui, r, Icon::Database, ONLINE.0, banknote, online || connecting) && !online && !connecting {
+            let banknote = if connecting { t!("Connecting to your database…") } else { tr(ONLINE.1) };
+            if option(ui, r, Icon::Database, tr(ONLINE.0), banknote, online || connecting) && !online && !connecting {
                 self.go_online();
             }
             ui.add_space(14.0);
             if let Some(c) = connection {
-                let (name, button) = if online { (self.cloud.status(&pal(ui), self.dark).0, "Ver") } else { ("Conexão guardada", "Trocar") };
+                let (name, button) = if online { (self.cloud.status(&pal(ui), self.dark).0, t!("View")) } else { (t!("Saved connection"), t!("Change")) };
                 row(ui, name, &c, 100.0, |ui| {
                     if ActionButton::new(Btn::Default, button).show(ui).clicked() {
                         self.open(Dialog::Bank(DatabaseForm::default()));
                     }
                 });
             }
-            row(ui, "Pasta dos dados", "Neste PC sempre fica uma cópia, nos dois modos.", 120.0, |ui| {
-                if ActionButton::new(Btn::Default, "Abrir").icon(Icon::FolderOpen).show(ui).clicked() {
+            row(ui, t!("Data folder"), t!("This PC always keeps a copy, in both modes."), 120.0, |ui| {
+                if ActionButton::new(Btn::Default, t!("Open")).icon(Icon::FolderOpen).show(ui).clicked() {
                     self.open_folder();
                 }
             });
         });
 
         let (x, mut y) = (cols[1].x_range(), cols[1].top());
-        titled_card(ui, x, &mut y, "Levar para outro aparelho", height(2), |ui| {
-            row(ui, "Exportar tudo", "Um arquivo com lançamentos, contas, categorias e limites.", 120.0, |ui| {
-                if ActionButton::new(Btn::Primary, "Exportar").icon(Icon::Download).show(ui).clicked() {
+        titled_card(ui, x, &mut y, t!("Take to another device"), height(2), |ui| {
+            row(ui, t!("Export everything"), t!("A file with transactions, accounts, categories and limits."), 120.0, |ui| {
+                if ActionButton::new(Btn::Primary, t!("Export")).icon(Icon::Download).show(ui).clicked() {
                     self.export_all();
                 }
             });
-            row(ui, "Importar arquivo", "Do celular, de outro PC ou uma cópia antiga.", 120.0, |ui| {
-                if ActionButton::new(Btn::Default, "Importar").icon(Icon::Upload).show(ui).clicked() {
+            row(ui, t!("Import file"), t!("From the phone, another PC or an old copy."), 120.0, |ui| {
+                if ActionButton::new(Btn::Default, t!("Import")).icon(Icon::Upload).show(ui).clicked() {
                     self.import_file();
                 }
             });
         });
         y += g;
-        titled_card(ui, x, &mut y, "Planilha", height(2), |ui| {
-            row(ui, "Exportar lançamentos", "Um CSV, que abre no Excel.", 120.0, |ui| {
-                if ActionButton::new(Btn::Default, "Exportar").icon(Icon::Download).show(ui).clicked() {
+        titled_card(ui, x, &mut y, t!("Spreadsheet"), height(2), |ui| {
+            row(ui, t!("Export transactions"), t!("A CSV, which opens in Excel."), 120.0, |ui| {
+                if ActionButton::new(Btn::Default, t!("Export")).icon(Icon::Download).show(ui).clicked() {
                     self.export_csv();
                 }
             });
-            row(ui, "Importar lançamentos", "De um CSV deste app ou do extrato do banco.", 120.0, |ui| {
-                if ActionButton::new(Btn::Default, "Importar").icon(Icon::Upload).show(ui).clicked() {
+            row(ui, t!("Import transactions"), t!("From a CSV of this app or of your bank."), 120.0, |ui| {
+                if ActionButton::new(Btn::Default, t!("Import")).icon(Icon::Upload).show(ui).clicked() {
                     self.import_csv();
                 }
             });
@@ -132,17 +133,17 @@ impl FinApp {
     /// The first question of the app: where to keep the data.
     pub(super) fn mode_dialog(&mut self, ctx: &egui::Context) -> Out {
         let (mut local, mut online, mut file) = (false, false, false);
-        let (close, _) = modal(ctx, "dlg_mode", "Onde você quer salvar?", 540.0, false, |ui| {
+        let (close, _) = modal(ctx, "dlg_mode", t!("Where do you want to save?"), 540.0, false, |ui| {
             let p = pal(ui);
-            ui.add(egui::Label::new(rt("Dá para trocar depois, em Configurações, sem perder nada.", 13.0, 420.0, p.text)).wrap());
+            ui.add(egui::Label::new(rt(t!("You can change it later, in Settings, without losing anything."), 13.0, 420.0, p.text)).wrap());
             ui.add_space(14.0);
             let r = take_row(ui, OPTION_HEIGHT);
-            local = option(ui, r, Icon::House, LOCAL.0, LOCAL.1, false);
+            local = option(ui, r, Icon::House, tr(LOCAL.0), tr(LOCAL.1), false);
             ui.add_space(10.0);
             let r = take_row(ui, OPTION_HEIGHT);
-            online = option(ui, r, Icon::Database, ONLINE.0, ONLINE.1, false);
+            online = option(ui, r, Icon::Database, tr(ONLINE.0), tr(ONLINE.1), false);
             ui.add_space(14.0);
-            file = ActionButton::new(Btn::Link, "Já tenho um arquivo exportado").icon(Icon::Upload).show(ui).clicked();
+            file = ActionButton::new(Btn::Link, t!("I already have an exported file")).icon(Icon::Upload).show(ui).clicked();
         });
         if online {
             return Out::Next(Dialog::Bank(DatabaseForm::default()));
@@ -165,7 +166,7 @@ impl FinApp {
 
     fn export_all(&mut self) {
         let now = Local::now().naive_local();
-        let Some(path) = rfd::FileDialog::new().add_filter("Dados do app", &["json"]).set_file_name(data_file::name(now)).save_file() else {
+        let Some(path) = rfd::FileDialog::new().add_filter(t!("App data"), &["json"]).set_file_name(data_file::name(now)).save_file() else {
             return;
         };
         self.export_to(&path);
@@ -174,19 +175,19 @@ impl FinApp {
     fn export_to(&mut self, path: &Path) {
         let text = data_file::write(&self.data, Local::now().naive_local()).map_err(std::io::Error::other);
         match text.and_then(|t| std::fs::write(path, t)) {
-            Ok(()) => self.set_status(format!("Tudo exportado para {}", path.display()), false),
-            Err(e) => self.set_status(format!("Não consegui exportar: {e}"), true),
+            Ok(()) => self.set_status(t!("Everything exported to {path}", path = path.display()), false),
+            Err(e) => self.set_status(t!("Could not export: {error}", error = e), true),
         }
     }
 
     fn import_file(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().add_filter("Dados do app", &["json"]).pick_file() {
+        if let Some(path) = rfd::FileDialog::new().add_filter(t!("App data"), &["json"]).pick_file() {
             self.open_file(&path);
         }
     }
 
     fn open_file(&mut self, path: &Path) {
-        let parsed = std::fs::read(path).map_err(|e| format!("Não consegui abrir o arquivo: {e}"));
+        let parsed = std::fs::read(path).map_err(|e| t!("Could not open the file: {error}", error = e));
         match parsed.and_then(|b| data_file::read(&String::from_utf8_lossy(&b))) {
             Ok(d) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -197,10 +198,10 @@ impl FinApp {
     }
 
     pub(super) fn import_dialog(&mut self, ctx: &egui::Context, i: &ImportedFile) -> Out {
-        let sides = [("No arquivo", summary(&i.data_file)), ("Aqui no app", summary(&self.data))];
+        let sides = [(t!("In the file"), summary(&i.data_file)), (t!("Here in the app"), summary(&self.data))];
         let empty = !has_records(&self.data);
         let (mut merge, mut swap) = (false, false);
-        let (close, _) = modal(ctx, "dlg_import", "Importar arquivo", 540.0, false, |ui| {
+        let (close, _) = modal(ctx, "dlg_import", t!("Import file"), 540.0, false, |ui| {
             let p = pal(ui);
             ui.add(egui::Label::new(rt(i.name.as_str(), 13.0, 500.0, p.sub)).truncate());
             ui.add_space(12.0);
@@ -216,17 +217,17 @@ impl FinApp {
             ui.add_space(14.0);
             if empty {
                 let r = take_row(ui, OPTION_HEIGHT);
-                swap = option(ui, r, Icon::Upload, "Usar este arquivo", "Aqui ainda não há lançamentos, então nada se perde.", false);
+                swap = option(ui, r, Icon::Upload, t!("Use this file"), t!("There are no transactions here yet, so nothing is lost."), false);
             } else {
                 let r = take_row(ui, OPTION_HEIGHT);
-                merge = option(ui, r, Icon::Plus, "Juntar com o que está aqui", "Nada some e nada repete. Se um lançamento mudou nos dois, vale o do arquivo.", false);
+                merge = option(ui, r, Icon::Plus, t!("Merge with what is here"), t!("Nothing disappears and nothing repeats. If a transaction changed in both, the file wins."), false);
                 ui.add_space(10.0);
                 let r = take_row(ui, OPTION_HEIGHT);
-                swap = option(ui, r, Icon::RefreshCw, "Trocar tudo pelo arquivo", "O que só existe aqui sai do app. Uma cópia fica guardada na pasta dos dados.", false);
+                swap = option(ui, r, Icon::RefreshCw, t!("Replace everything with the file"), t!("What only exists here leaves the app. A copy is kept in the data folder."), false);
             }
             if self.cloud.online() {
                 ui.add_space(12.0);
-                ui.add(egui::Label::new(rt("Você está no modo Online: a mudança vale para todos os seus aparelhos.", 12.5, 500.0, p.sub)).wrap());
+                ui.add(egui::Label::new(rt(t!("You are in Online mode: the change applies to all your devices."), 12.5, 500.0, p.sub)).wrap());
             }
         });
         if merge || swap {
@@ -241,9 +242,9 @@ impl FinApp {
 
     fn import(&mut self, incoming: &Data, swap: bool) {
         // Without the safety copy, nothing changes.
-        let name = format!("antes-de-importar-{}.json", Local::now().format("%Y%m%d-%H%M%S"));
+        let name = format!("before-import-{}.json", Local::now().format("%Y%m%d-%H%M%S"));
         if let Err(e) = self.cloud.local_copy(&self.data).save(&self.local_copy_file.with_file_name(name)) {
-            return self.set_status(format!("Nada foi importado: não consegui guardar uma cópia dos dados atuais ({e})."), true);
+            return self.set_status(t!("Nothing was imported: could not keep a copy of the current data ({error}).", error = e), true);
         }
         let before = self.data.transactions.len();
         if swap {
@@ -261,10 +262,9 @@ impl FinApp {
         self.dirty = true;
         let n = self.data.transactions.len();
         let text = match (swap, n.saturating_sub(before)) {
-            (true, _) => format!("Pronto: o app agora usa o arquivo, com {n} lançamentos."),
-            (_, 0) => "Pronto: nenhum lançamento novo no arquivo.".into(),
-            (_, 1) => "Pronto: 1 lançamento novo.".into(),
-            (_, k) => format!("Pronto: {k} lançamentos novos."),
+            (true, _) => tn!(n, "Done: the app now uses the file, with {n} transaction.", "Done: the app now uses the file, with {n} transactions."),
+            (_, 0) => t!("Done: no new transactions in the file.").into(),
+            (_, k) => tn!(k, "Done: {n} new transaction.", "Done: {n} new transactions."),
         };
         self.set_status(text, false);
     }
@@ -294,11 +294,11 @@ mod tests {
     }
 
     fn open(folder: &Path, local_only: bool, data: Data, w: f32, h: f32) -> Harness<'static, FinApp> {
-        let path = folder.join("copia-local.json");
-        let local_copy = LocalCopy { local_only, ..LocalCopy::new_version(data) };
+        let path = folder.join("local-copy.json");
+        let local_copy = LocalCopy { local_only, ..LocalCopy::new(data) };
         Harness::builder().with_size(vec2(w, h)).with_step_dt(0.05).wgpu().build_eframe(move |cc| {
             theme::install(&cc.egui_ctx);
-            let cloud = Cloud::new_version(&local_copy, cc.egui_ctx.clone());
+            let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
             FinApp::build(&cc.egui_ctx, local_copy, path, cloud, true)
         })
     }
@@ -315,14 +315,14 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("buckme-carry-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let mut phone = Data::with_defaults();
-        spent(&mut phone, "do celular");
+        spent(&mut phone, "from the phone");
         let file = folder.join("buckme.json");
         std::fs::write(&file, crate::data_file::write(&phone, Local::now().naive_local()).unwrap()).unwrap();
 
         let mut pc = Data::with_defaults();
-        spent(&mut pc, "do pc");
+        spent(&mut pc, "from the pc");
         let mut j = open(&folder, true, pc, 1280.0, 840.0);
-        let backups = || std::fs::read_dir(&folder).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("antes-de-importar-")).count();
+        let backups = || std::fs::read_dir(&folder).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("before-import-")).count();
 
         // a random file only gives a warning
         let wrong = folder.join("wrong.json");
@@ -335,14 +335,14 @@ mod tests {
         j.run_steps(8);
         j.key_press(egui::Key::Escape);
         j.run_steps(8);
-        assert!(j.state().dialog.is_none() && names(j.state()) == ["do pc"] && backups() == 0);
+        assert!(j.state().dialog.is_none() && names(j.state()) == ["from the pc"] && backups() == 0);
 
         j.state_mut().open_file(&file);
         j.run_steps(8);
-        j.get_by_label("Juntar com o que está aqui").click();
+        j.get_by_label("Merge with what is here").click();
         j.run_steps(8);
-        assert_eq!(names(j.state()), ["do celular", "do pc"]);
-        assert_eq!(backups(), 1, "guardou como estava antes");
+        assert_eq!(names(j.state()), ["from the phone", "from the pc"]);
+        assert_eq!(backups(), 1, "kept how it was before");
 
         // what left here is what comes in there
         let back_again = folder.join("back.json");
@@ -351,11 +351,11 @@ mod tests {
 
         j.state_mut().open_file(&file);
         j.run_steps(8);
-        j.get_by_label("Trocar tudo pelo arquivo").click();
+        j.get_by_label("Replace everything with the file").click();
         j.run_steps(8);
-        assert_eq!(names(j.state()), ["do celular"]);
-        let stored = LocalCopy::read(&folder.join("copia-local.json")).unwrap();
-        assert_eq!(stored.data.transactions.len(), 1, "já está gravado");
+        assert_eq!(names(j.state()), ["from the phone"]);
+        let stored = LocalCopy::read(&folder.join("local-copy.json")).unwrap();
+        assert_eq!(stored.data.transactions.len(), 1, "already written");
         drop(j);
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -374,10 +374,10 @@ mod tests {
         assert!(matches!(j.state().dialog, Some(Dialog::Bank(_))));
         j.state_mut().open(Dialog::Mode);
         j.run_steps(8);
-        j.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Só neste PC").click();
+        j.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Only on this PC").click();
         j.run_steps(8);
         assert!(j.state().dialog.is_none() && !j.state().cloud.needs_setup());
-        assert!(LocalCopy::read(&folder.join("copia-local.json")).unwrap().local_only);
+        assert!(LocalCopy::read(&folder.join("local-copy.json")).unwrap().local_only);
         drop(j);
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -390,22 +390,22 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         for (size, w, h, dark) in [("big", 1280.0, 840.0, true), ("small", 960.0, 640.0, false)] {
             let mut pc = Data::with_defaults();
-            spent(&mut pc, "Mercado da esquina");
+            spent(&mut pc, "Corner store");
             let mut other = pc.clone();
-            spent(&mut other, "Farmácia");
+            spent(&mut other, "Pharmacy");
             let mut j = open(&folder, true, pc, w, h);
             let ctx = j.ctx.clone();
             let shot = |j: &mut Harness<FinApp>, name: &str| j.render().unwrap().save(shots.join(format!("data-{size}-{name}.png"))).unwrap();
             j.state_mut().set_dark(&ctx, dark);
             j.state_mut().go(Tab::Exchange);
             j.run_steps(25);
-            j.get_by_label("Configurações").click();
+            j.get_by_label("Settings").click();
             for i in 0..8 {
                 j.run_steps(1);
                 shot(&mut j, &format!("jump{i}"));
             }
             j.run_steps(20);
-            j.get_by_label("Dados").click();
+            j.get_by_label("Data").click();
             j.run_steps(25);
             assert_eq!(j.state().config_tab, 2);
             shot(&mut j, "local");
@@ -414,8 +414,8 @@ mod tests {
             shot(&mut j, "online");
             let (base, here) = (other.clone(), {
                 let mut d = other.clone();
-                spent(&mut d, "Padaria do bairro");
-                spent(&mut d, "Uber para casa");
+                spent(&mut d, "Local bakery");
+                spent(&mut d, "Uber home");
                 d
             });
             j.state_mut().cloud.fake_reconnect(&base, &here, &other);

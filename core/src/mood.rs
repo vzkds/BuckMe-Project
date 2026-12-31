@@ -1,5 +1,7 @@
 //! The mood of the mascot and the order in which its expressions show up.
 
+use crate::t;
+
 /// The mood of the mascot follows the money there is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mood {
@@ -15,7 +17,7 @@ pub type Goals = [i64; 3];
 
 pub const DEFAULT_GOALS: Goals = [50_000, 100_000, 200_000];
 
-/// The round values the sliders go through, in cents: from R$ 10 to R$ 1 million.
+/// The round values the sliders go through, in cents: from 10 to 1 million.
 pub fn steps() -> Vec<i64> {
     let mut v: Vec<i64> = (0..5).flat_map(|n| [10, 15, 20, 25, 30, 40, 50, 60, 75].map(|x| x * 10_i64.pow(n) * 100)).collect();
     v.push(100_000_000);
@@ -84,10 +86,10 @@ impl Mood {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Mood::Sad => "Na pindaíba",
-            Mood::Grumpy => "No aperto",
-            Mood::Happy => "De boa",
-            Mood::Rich => "Cheio da grana",
+            Mood::Sad => t!("Broke"),
+            Mood::Grumpy => t!("Tight"),
+            Mood::Happy => t!("Doing fine"),
+            Mood::Rich => t!("Loaded"),
         }
     }
     /// How much it takes to reach the next mood.
@@ -182,9 +184,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(set_goal(DEFAULT_GOALS, 2, 1_000_000), [50_000, 100_000, 1_000_000], "quem não atrapalha fica parado");
-        assert_eq!(set_goal(DEFAULT_GOALS, 0, 250_000), [250_000, 300_000, 400_000], "empurra as de cima");
-        assert_eq!(set_goal(DEFAULT_GOALS, 2, 40_000), [25_000, 30_000, 40_000], "e as de baixo");
+        assert_eq!(set_goal(DEFAULT_GOALS, 2, 1_000_000), [50_000, 100_000, 1_000_000], "the ones not in the way stay");
+        assert_eq!(set_goal(DEFAULT_GOALS, 0, 250_000), [250_000, 300_000, 400_000], "pushes the ones above");
+        assert_eq!(set_goal(DEFAULT_GOALS, 2, 40_000), [25_000, 30_000, 40_000], "and the ones below");
         assert_eq!(valid_goals(&[3, 2, 1]), DEFAULT_GOALS);
     }
 
@@ -192,7 +194,7 @@ mod tests {
     fn every_expression_repeats() {
         for h in Mood::EVERY {
             let seen: Vec<u32> = (0..2500).map(|i| h.frame(i as f32 * 0.01)).collect();
-            assert!((0..16).all(|n| seen.contains(&n)), "{h:?}: falta expressão");
+            assert!((0..16).all(|n| seen.contains(&n)), "{h:?}: an expression is missing");
             assert_eq!(h.frame(0.0), 0);
         }
     }

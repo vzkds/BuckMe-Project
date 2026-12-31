@@ -1,7 +1,7 @@
 [package]
 name = "buckme-core"
 # The version of BuckMe on every platform. Read CONTRIBUTING.md before changing it.
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Rules, data and sync shared by every BuckMe app"
 

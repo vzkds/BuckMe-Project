@@ -4,6 +4,7 @@ use eframe::egui::{
     self, epaint::Shadow, text::LayoutJob, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
     Galley, Image, ImageSource, Rect, RichText, Stroke, TextFormat, Theme, Ui,
 };
+use buckme_core::i18n::language;
 use std::sync::Arc;
 
 const fn hex(v: u32) -> Color32 {
@@ -245,9 +246,8 @@ pub fn icon(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> egui::Respons
 
 // ---------------------------------------------------------------------- style
 
-pub fn install(ctx: &egui::Context) {
-    egui_extras::install_image_loaders(ctx);
-
+/// Inter, with other fonts of Windows after it for the letters it does not have.
+fn fonts(more: &[&[&str]]) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "Inter".to_owned(),
@@ -256,7 +256,45 @@ pub fn install(ctx: &egui::Context) {
     for fam in [FontFamily::Proportional, FontFamily::Monospace] {
         fonts.families.entry(fam).or_default().insert(0, "Inter".to_owned());
     }
-    ctx.set_fonts(fonts);
+    let folder = std::env::var_os("WINDIR").map_or_else(|| "C:/Windows".into(), std::path::PathBuf::from).join("Fonts");
+    for options in more {
+        // each Windows comes with some of them
+        let Some((name, data)) = options.iter().find_map(|n| Some((n.to_string(), std::fs::read(folder.join(n)).ok()?))) else { continue };
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(data)));
+        for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(fam).or_default().insert(1, name.clone());
+        }
+    }
+    fonts
+}
+
+const JAPANESE: &[&str] = &["YuGothM.ttc", "meiryo.ttc", "msgothic.ttc", "YuGothR.ttc"];
+const CHINESE: &[&str] = &["msyh.ttc", "msyh.ttf", "simsun.ttc", "simhei.ttf"];
+
+/// Japanese and Chinese come from Windows, and only when they are needed: they are big.
+pub fn fonts_of_the_language(ctx: &egui::Context) {
+    // the last one goes first: each language writes some characters its own way
+    match language().code() {
+        "ja" => ctx.set_fonts(fonts(&[CHINESE, JAPANESE])),
+        "zh" => ctx.set_fonts(fonts(&[JAPANESE, CHINESE])),
+        _ => {}
+    }
+}
+
+/// So that any language can be read in the list of languages.
+pub fn east_asian_fonts(ctx: &egui::Context) {
+    let id = egui::Id::unique("east_asian_fonts");
+    if !language().needs_east_asian_font() && !ctx.data(|d| d.get_temp(id).unwrap_or(false)) {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        ctx.set_fonts(fonts(&[CHINESE, JAPANESE]));
+    }
+}
+
+pub fn install(ctx: &egui::Context) {
+    egui_extras::install_image_loaders(ctx);
+
+    ctx.set_fonts(fonts(&[]));
+    fonts_of_the_language(ctx);
 
     for (theme, p) in [(Theme::Light, &LIGHT), (Theme::Dark, &DARK)] {
         ctx.style_mut_of(theme, |s| {

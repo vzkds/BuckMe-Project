@@ -1,6 +1,7 @@
 //! Charts drawn directly with the egui painter (donut and bars), in the app style.
 
 use crate::app::theme::{galley, pal};
+use crate::t;
 use crate::util::{format_money, format_money_short, nice_ceil};
 use eframe::egui::{self, epaint::Mesh, lerp, pos2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -152,7 +153,7 @@ pub fn donut(ui: &mut egui::Ui, rect: Rect, slices: &[Slice], center_size: f32) 
 
     let (l1, l2) = match hovered {
         Some(i) => (format!("{} · {}", slices[i].label, pct(slices[i].value, total)), format_money(slices[i].value)),
-        None => ("Total gasto".to_string(), format_money(total)),
+        None => (t!("Total spent").to_string(), format_money(total)),
     };
     let g1 = galley(ui, l1, 12.0, 450.0, p.sub);
     let g2 = galley(ui, l2, center_size, 640.0, p.ink);
@@ -242,9 +243,9 @@ pub fn monthly_bars(ui: &mut egui::Ui, rect: Rect, data: &[(String, i64, i64)], 
         let (inc, exp) = (*inc, *exp);
         resp.on_hover_ui_at_pointer(|ui| {
                 ui.label(crate::app::theme::rt(label.as_str(), 13.0, 600.0, p.ink));
-                ui.label(crate::app::theme::rt(format!("Receitas {}", format_money(inc)), 12.0, 450.0, p.good));
-                ui.label(crate::app::theme::rt(format!("Despesas {}", format_money(exp)), 12.0, 450.0, p.bad));
-                ui.label(crate::app::theme::rt(format!("Saldo {}", crate::util::money_text(inc - exp)), 12.0, 450.0, p.text));
+                ui.label(crate::app::theme::rt(format!("{} {}", t!("Money in"), format_money(inc)), 12.0, 450.0, p.good));
+                ui.label(crate::app::theme::rt(format!("{} {}", t!("Money out"), format_money(exp)), 12.0, 450.0, p.bad));
+                ui.label(crate::app::theme::rt(format!("{} {}", t!("Balance"), crate::util::money_text(inc - exp)), 12.0, 450.0, p.text));
             });
     }
 }

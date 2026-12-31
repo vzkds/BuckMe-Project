@@ -2,6 +2,7 @@
 //! in `goals.rs` and the Data tab in `storage.rs`.
 
 use super::*;
+use buckme_core::i18n::Language;
 use crate::update::{full_version, Status};
 use crate::exchange::{currency, main_currency, INTERVALS, CURRENCIES};
 
@@ -70,15 +71,15 @@ impl FinApp {
         let before = self.preferences.clone();
 
         let (x, mut y) = (cols[0].x_range(), page.top());
-        titled_card(ui, x, &mut y, "Aparência", height(2), |ui| {
-            row(ui, "Tema", "Automático segue o Windows.", 212.0, |ui| self.choose_theme(ui));
-            row(ui, "Animações", "Desligue para um app mais direto e leve.", 50.0, |ui| {
-                self.preferences.animations ^= toggle(ui, "Animações", self.preferences.animations);
+        titled_card(ui, x, &mut y, t!("Appearance"), height(2), |ui| {
+            row(ui, t!("Theme"), t!("Automatic follows Windows."), 212.0, |ui| self.choose_theme(ui));
+            row(ui, t!("Animations"), t!("Turn off for a lighter, more direct app."), 50.0, |ui| {
+                self.preferences.animations ^= toggle(ui, t!("Animations"), self.preferences.animations);
             });
         });
         y += g;
-        titled_card(ui, x, &mut y, "Quando o app abre", height(2), |ui| {
-            row(ui, "Primeira página", "A que aparece ao abrir.", 170.0, |ui| {
+        titled_card(ui, x, &mut y, t!("When the app opens"), height(2), |ui| {
+            row(ui, t!("First page"), t!("The one shown when it opens."), 170.0, |ui| {
                 let current = &mut self.preferences.start_page;
                 combo(ui, "start_page", current.short_name(), 38.0, |ui| {
                     for t in Tab::ALL {
@@ -86,30 +87,31 @@ impl FinApp {
                     }
                 });
             });
-            row(ui, "Menu com os nomes", "Já começa aberto. Clicar no logo continua abrindo e fechando.", 50.0, |ui| {
-                self.preferences.menu_open ^= toggle(ui, "Menu com os nomes", self.preferences.menu_open);
+            row(ui, t!("Menu with names"), t!("Starts open. Clicking the logo still opens and closes it."), 50.0, |ui| {
+                self.preferences.menu_open ^= toggle(ui, t!("Menu with names"), self.preferences.menu_open);
             });
         });
 
         let (x, mut y) = (cols[1].x_range(), page.top());
-        titled_card(ui, x, &mut y, "Moedas", height(3), |ui| {
-            row(ui, "Moeda principal", &format!("{} ({}), em todos os aparelhos.", main_currency().name, main_currency().symbol), 90.0, |ui| {
-                if ActionButton::new(Btn::Default, "Trocar").show(ui).clicked() {
+        titled_card(ui, x, &mut y, t!("Language and currencies"), height(4), |ui| {
+            row(ui, t!("Language"), t!("Automatic follows Windows."), 190.0, |ui| self.choose_language(ui));
+            row(ui, t!("Main currency"), &t!("{currency}, on all devices.", currency = format!("{} ({})", main_currency().title(), main_currency().symbol())), 90.0, |ui| {
+                if ActionButton::new(Btn::Default, t!("Change")).show(ui).clicked() {
                     self.open(Dialog::Currency(main_currency().code));
                 }
             });
-            row(ui, "Converter para", "A primeira que o Câmbio mostra.", 190.0, |ui| {
+            row(ui, t!("Convert to"), t!("The first one the Exchange page shows."), 190.0, |ui| {
                 let current = &mut self.preferences.convert_to;
-                let name = currency(current).map_or("", |m| m.name);
-                combo(ui, "convert_to", name, 38.0, |ui| {
+                let name = currency(current).map(|m| m.title()).unwrap_or_default();
+                combo(ui, "convert_to", &name, 38.0, |ui| {
                     for m in CURRENCIES.iter().filter(|m| m.code != main_currency().code) {
-                        ui.selectable_value(current, m.code.to_string(), m.name);
+                        ui.selectable_value(current, m.code.to_string(), m.title());
                     }
                 });
             });
-            row(ui, "Atualizar cotações", "Ao abrir o app e depois nesse intervalo.", 212.0, |ui| {
+            row(ui, t!("Update quotes"), t!("When the app opens and then at this interval."), 212.0, |ui| {
                 let current = INTERVALS.iter().position(|m| *m == self.preferences.quote_minutes).unwrap_or(1);
-                if let Some(n) = segment(ui, &["5 min", "10 min", "30 min"], current, SegStyle::Brand, None, true) {
+                if let Some(n) = segment(ui, &INTERVALS.map(|n| t!("{n} min", n = n)).each_ref().map(|s| s.as_str()), current, SegStyle::Brand, None, true) {
                     self.preferences.quote_minutes = INTERVALS[n];
                     self.exchange.minutes = INTERVALS[n];
                 }
@@ -117,10 +119,10 @@ impl FinApp {
         });
         let news = match self.updates.status() {
             Status::Unknown => String::new(),
-            Status::UpToDate => " · é a mais nova".into(),
-            Status::New(v) => format!(" · saiu a {v}"),
+            Status::UpToDate => format!(" · {}", t!("up to date")),
+            Status::New(v) => format!(" · {}", t!("{version} is out", version = v)),
         };
-        let version = format!("BuckMe, versão {}{news}", full_version());
+        let version = format!("BuckMe {}{news}", full_version());
         if y + 30.0 < page.bottom() {
             text_at(ui, page.right_bottom(), egui::Align2::RIGHT_BOTTOM, &version, 12.0, 460.0, pal(ui).sub);
         }
@@ -130,8 +132,26 @@ impl FinApp {
                 self.choices.choose(&self.preferences.convert_to);
             }
             if let Err(e) = self.preferences.save(&self.local_copy_file) {
-                self.set_status(format!("Não consegui guardar as configurações: {e}"), true);
+                self.set_status(t!("Could not save the settings: {error}", error = e), true);
             }
+        }
+    }
+
+    fn choose_language(&mut self, ui: &mut Ui) {
+        let current = &mut self.preferences.language;
+        let name = Language::from_tag(current).map_or(t!("Automatic"), Language::name);
+        let before = current.clone();
+        combo(ui, "language", name, 38.0, |ui| {
+            // the list has names that only these fonts can write
+            theme::east_asian_fonts(ui.ctx());
+            ui.selectable_value(current, i18n::AUTO.to_string(), t!("Automatic"));
+            for l in Language::all() {
+                ui.selectable_value(current, l.code().to_string(), l.name());
+            }
+        });
+        if *current != before {
+            i18n::set_language(current, &system_language());
+            theme::fonts_of_the_language(ui.ctx());
         }
     }
 
@@ -144,7 +164,7 @@ impl FinApp {
         // During the animation the new theme is not saved yet.
         let sel = self.theme_swap.as_ref().map_or(sel, |t| 1 + t.dark as usize);
         let middle = ui.max_rect().center();
-        let Some(n) = segment(ui, &["Automático", "Claro", "Escuro"], sel, SegStyle::Brand, None, true) else { return };
+        let Some(n) = segment(ui, &[t!("Automatic"), t!("Light"), t!("Dark")], sel, SegStyle::Brand, None, true) else { return };
         let dark = n == 2;
         if n == 0 {
             self.data.dark_mode = None;
@@ -161,7 +181,7 @@ impl FinApp {
     pub(super) fn open_folder(&mut self) {
         let Some(folder) = self.local_copy_file.parent() else { return };
         if let Err(e) = std::process::Command::new("explorer").arg(folder).spawn() {
-            self.set_status(format!("Não consegui abrir a pasta: {e}"), true);
+            self.set_status(t!("Could not open the folder: {error}", error = e), true);
         }
     }
 }

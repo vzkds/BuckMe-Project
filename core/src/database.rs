@@ -2,6 +2,7 @@
 //! It all runs on its own thread so the screen never freezes waiting for the internet.
 
 use crate::mood::valid_goals;
+use crate::t;
 use crate::model::{Account, AccountKind, Category, Data, Kind, Transaction, Transfer};
 use crate::sync::{LocalCopy, Delta, DataDiff};
 use postgres::config::SslMode;
@@ -13,24 +14,20 @@ use std::time::Duration;
 
 /// Lock used only while creating the tables (two devices starting at the same time).
 const LOCK_KEY: i64 = 0x0C0F_2142;
-const SCHEMA_VERSION: i32 = 5;
+/// Goes up when old apps can no longer use the tables.
+const SCHEMA_VERSION: i32 = 6;
 
 // ---------------------------------------------------------------------- address
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Address {
     pub host: String,
-    #[serde(rename = "porta")]
     pub port: u16,
-    #[serde(rename = "usuario")]
     pub user: String,
-    #[serde(rename = "senha")]
     pub password: String,
-    #[serde(rename = "banco")]
     pub database: String,
     /// The user agreed to connect even without encryption.
     #[serde(default)]
-    #[serde(rename = "aceita_sem_tls")]
     pub allow_without_tls: bool,
 }
 
@@ -42,17 +39,17 @@ impl Address {
         let rest = t
             .strip_prefix("postgresql://")
             .or_else(|| t.strip_prefix("postgres://"))
-            .ok_or("A linha precisa começar com postgresql://")?;
-        let (login, target) = rest.rsplit_once('@').ok_or("Falta o @ entre a senha e o endereço do banco.")?;
-        let (user, password) = login.split_once(':').ok_or("Falta a senha depois do usuário.")?;
+            .ok_or(t!("The line must start with postgresql://"))?;
+        let (login, target) = rest.rsplit_once('@').ok_or(t!("The @ between the password and the database address is missing."))?;
+        let (user, password) = login.split_once(':').ok_or(t!("The password after the user is missing."))?;
         let target = target.split('?').next().unwrap_or("");
-        let (server, database) = target.split_once('/').ok_or("Falta o nome do banco no final do endereço.")?;
+        let (server, database) = target.split_once('/').ok_or(t!("The name of the database at the end of the address is missing."))?;
         let (host, port) = match server.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse().map_err(|_| "A porta precisa ser um número.")?),
+            Some((h, p)) => (h, p.parse().map_err(|_| t!("The port must be a number."))?),
             None => (server, 5432),
         };
         if host.is_empty() || user.is_empty() || database.is_empty() {
-            return Err("Endereço incompleto. Copie a linha inteira do painel da hospedagem.".into());
+            return Err(t!("Incomplete address. Copy the whole line from the panel of your host.").into());
         }
         Ok(Address {
             host: host.into(),
@@ -66,7 +63,7 @@ impl Address {
 
     /// To show on screen, without user or password.
     pub fn summary(&self) -> String {
-        format!("{} em {}", self.database, self.host)
+        t!("{database} at {host}", database = self.database, host = self.host)
     }
 }
 
@@ -105,8 +102,8 @@ pub enum Failure {
 impl Failure {
     pub fn text(&self) -> String {
         match self {
-            Failure::NoConnection => "Não consegui falar com o banco. Confira a internet e o endereço.".into(),
-            Failure::NoTls => "Este banco não aceita conexão criptografada.".into(),
+            Failure::NoConnection => t!("Could not reach the database. Check the internet and the address.").into(),
+            Failure::NoTls => t!("This database does not accept encrypted connections.").into(),
             Failure::Other(m) => m.clone(),
         }
     }
@@ -129,31 +126,31 @@ impl From<postgres::Error> for Failure {
         if let Some(db) = e.as_db_error() {
             let c = db.code();
             return if *c == SqlState::INVALID_PASSWORD || *c == SqlState::INVALID_AUTHORIZATION_SPECIFICATION {
-                Failure::Other("Usuário ou senha do banco incorretos.".into())
+                Failure::Other(t!("Wrong user or password for the database.").into())
             } else if *c == SqlState::INVALID_CATALOG_NAME {
-                Failure::Other("Esse banco de dados não existe no servidor.".into())
+                Failure::Other(t!("That database does not exist on the server.").into())
             } else if *c == SqlState::INSUFFICIENT_PRIVILEGE {
-                Failure::Other("Esse usuário não tem permissão para criar ou alterar as tabelas.".into())
+                Failure::Other(t!("That user is not allowed to create or change the tables.").into())
             } else if c.code().starts_with("57") || c.code().starts_with("53") || c.code().starts_with("08") {
                 Failure::NoConnection
             } else {
-                Failure::Other(format!("O banco recusou a operação: {}", db.message()))
+                Failure::Other(t!("The database refused the operation: {error}", error = db.message()))
             };
         }
         let text = error_chain(&e);
         if text.contains("server does not support TLS") {
             Failure::NoTls
         } else if text.contains("performing TLS handshake") {
-            Failure::Other("O certificado de segurança do banco não é válido.".into())
+            Failure::Other(t!("The security certificate of the database is not valid.").into())
         } else if text.contains("serializ") {
-            Failure::Other(format!("Resposta inesperada do banco: {text}"))
+            Failure::Other(t!("Unexpected answer from the database: {error}", error = text))
         } else {
             Failure::NoConnection
         }
     }
 }
 
-type Res<T> = Result<T, Failure>;
+pub(crate) type Res<T> = Result<T, Failure>;
 
 // ---------------------------------------------------------------------- connection and tables
 
@@ -195,51 +192,51 @@ fn open_connection(e: &Address) -> Res<Client> {
     Ok(cli)
 }
 
-const TABLES: &str = "
-CREATE TABLE IF NOT EXISTS cofrinho (
-    unico      boolean PRIMARY KEY DEFAULT true CHECK (unico),
-    banco_id   text    NOT NULL,
-    versao     integer NOT NULL,
-    revisao    bigint  NOT NULL DEFAULT 0,
-    moeda      text    NOT NULL DEFAULT 'BRL',
-    metas      bigint[] NOT NULL DEFAULT '{50000,100000,200000}'
+pub(crate) const TABLES: &str = "
+CREATE TABLE IF NOT EXISTS buckme_settings (
+    single_row      boolean  PRIMARY KEY DEFAULT true CHECK (single_row),
+    database_id     text     NOT NULL,
+    schema_version  integer  NOT NULL,
+    revision        bigint   NOT NULL,
+    currency        text     NOT NULL,
+    goals           bigint[] NOT NULL
 );
-CREATE TABLE IF NOT EXISTS contas (
-    id    bigint PRIMARY KEY,
-    nome  text   NOT NULL,
-    tipo  text   NOT NULL CHECK (tipo IN ('Banco', 'Dinheiro')),
-    cor   text   NOT NULL
+CREATE TABLE IF NOT EXISTS buckme_accounts (
+    id     bigint PRIMARY KEY,
+    name   text   NOT NULL,
+    kind   text   NOT NULL CHECK (kind IN ('bank', 'cash')),
+    color  text   NOT NULL
 );
-CREATE TABLE IF NOT EXISTS categorias (
-    id               bigint PRIMARY KEY,
-    nome             text   NOT NULL,
-    tipo             text   NOT NULL CHECK (tipo IN ('Despesa', 'Receita')),
-    cor              text   NOT NULL,
-    limite_centavos  bigint NOT NULL DEFAULT 0,
-    limite_desde     date,
-    limite_sobra     bigint NOT NULL DEFAULT 0
+CREATE TABLE IF NOT EXISTS buckme_categories (
+    id           bigint PRIMARY KEY,
+    name         text   NOT NULL,
+    kind         text   NOT NULL CHECK (kind IN ('expense', 'income')),
+    color        text   NOT NULL,
+    limit_cents  bigint NOT NULL DEFAULT 0,
+    limit_since  date,
+    limit_carry  bigint NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS lancamentos (
-    id              bigint PRIMARY KEY,
-    data            date   NOT NULL,
-    descricao       text   NOT NULL,
-    valor_centavos  bigint NOT NULL CHECK (valor_centavos >= 0),
-    tipo            text   NOT NULL CHECK (tipo IN ('Despesa', 'Receita')),
-    categoria_id    bigint,
-    pagamento       text   NOT NULL DEFAULT '',
-    observacao      text   NOT NULL DEFAULT '',
-    conta_id        bigint,
-    fatura          boolean NOT NULL DEFAULT false,
-    pago_em         date
+CREATE TABLE IF NOT EXISTS buckme_transactions (
+    id            bigint  PRIMARY KEY,
+    date          date    NOT NULL,
+    description   text    NOT NULL,
+    amount_cents  bigint  NOT NULL CHECK (amount_cents >= 0),
+    kind          text    NOT NULL CHECK (kind IN ('expense', 'income')),
+    category_id   bigint,
+    payment       text    NOT NULL DEFAULT '',
+    notes         text    NOT NULL DEFAULT '',
+    account_id    bigint,
+    is_bill       boolean NOT NULL DEFAULT false,
+    paid_on       date
 );
-CREATE INDEX IF NOT EXISTS lancamentos_data ON lancamentos (data);
-CREATE TABLE IF NOT EXISTS movimentacoes (
-    id              bigint PRIMARY KEY,
-    data            date   NOT NULL,
-    de_conta        bigint,
-    para_conta      bigint,
-    valor_centavos  bigint NOT NULL CHECK (valor_centavos >= 0),
-    descricao       text   NOT NULL DEFAULT ''
+CREATE INDEX IF NOT EXISTS buckme_transactions_date ON buckme_transactions (date);
+CREATE TABLE IF NOT EXISTS buckme_transfers (
+    id            bigint PRIMARY KEY,
+    date          date   NOT NULL,
+    from_account  bigint,
+    to_account    bigint,
+    amount_cents  bigint NOT NULL CHECK (amount_cents >= 0),
+    description   text   NOT NULL DEFAULT ''
 );
 ";
 
@@ -258,18 +255,25 @@ fn parse_color(s: &str) -> [u8; 3] {
     [(n >> 16) as u8, (n >> 8) as u8, n as u8]
 }
 
+fn kind_code(k: Kind) -> &'static str {
+    match k {
+        Kind::Expense => "expense",
+        Kind::Income => "income",
+    }
+}
+
 fn parse_kind(s: &str) -> Kind {
-    if s == "Receita" {
+    if s == "income" {
         Kind::Income
     } else {
         Kind::Expense
     }
 }
 
-fn by_kind(k: AccountKind) -> &'static str {
+fn account_kind_code(k: AccountKind) -> &'static str {
     match k {
-        AccountKind::Bank => "Banco",
-        AccountKind::Cash => "Dinheiro",
+        AccountKind::Bank => "bank",
+        AccountKind::Cash => "cash",
     }
 }
 
@@ -311,25 +315,25 @@ fn chunks_sql<T>(d: &Delta<T>) -> [(&Vec<T>, bool); 2] {
 
 fn write_to(c: &mut impl GenericClient, d: &DataDiff) -> Res<()> {
     for (v, new) in chunks_sql(&d.accounts).into_iter().filter(|x| !x.0.is_empty()) {
-        let sql = sql_upsert("contas", &[("id", "bigint"), ("nome", "text"), ("tipo", "text"), ("cor", "text")], new);
+        let sql = sql_upsert("buckme_accounts", &[("id", "bigint"), ("name", "text"), ("kind", "text"), ("color", "text")], new);
         c.execute(
             &sql,
             &[
                 &column!(v, |r| r.id as i64),
                 &column!(v, |r| text(&r.name)),
-                &column!(v, |r| by_kind(r.kind)),
+                &column!(v, |r| account_kind_code(r.kind)),
                 &column!(v, |r| color_text(r.color)),
             ],
         )?;
     }
-    for (v, new) in chunks_sql(&d.categories_page).into_iter().filter(|x| !x.0.is_empty()) {
-        let cols = [("id", "bigint"), ("nome", "text"), ("tipo", "text"), ("cor", "text"), ("limite_centavos", "bigint"), ("limite_desde", "date"), ("limite_sobra", "bigint")];
+    for (v, new) in chunks_sql(&d.categories).into_iter().filter(|x| !x.0.is_empty()) {
+        let cols = [("id", "bigint"), ("name", "text"), ("kind", "text"), ("color", "text"), ("limit_cents", "bigint"), ("limit_since", "date"), ("limit_carry", "bigint")];
         c.execute(
-            &sql_upsert("categorias", &cols, new),
+            &sql_upsert("buckme_categories", &cols, new),
             &[
                 &column!(v, |r| r.id as i64),
                 &column!(v, |r| text(&r.name)),
-                &column!(v, |r| r.kind.label()),
+                &column!(v, |r| kind_code(r.kind)),
                 &column!(v, |r| color_text(r.color)),
                 &column!(v, |r| r.budget_cents),
                 &column!(v, |r| r.limit_since),
@@ -337,28 +341,28 @@ fn write_to(c: &mut impl GenericClient, d: &DataDiff) -> Res<()> {
             ],
         )?;
     }
-    for (v, new) in chunks_sql(&d.tx_count).into_iter().filter(|x| !x.0.is_empty()) {
+    for (v, new) in chunks_sql(&d.transactions).into_iter().filter(|x| !x.0.is_empty()) {
         let cols = [
             ("id", "bigint"),
-            ("data", "date"),
-            ("descricao", "text"),
-            ("valor_centavos", "bigint"),
-            ("tipo", "text"),
-            ("categoria_id", "bigint"),
-            ("pagamento", "text"),
-            ("observacao", "text"),
-            ("conta_id", "bigint"),
-            ("fatura", "boolean"),
-            ("pago_em", "date"),
+            ("date", "date"),
+            ("description", "text"),
+            ("amount_cents", "bigint"),
+            ("kind", "text"),
+            ("category_id", "bigint"),
+            ("payment", "text"),
+            ("notes", "text"),
+            ("account_id", "bigint"),
+            ("is_bill", "boolean"),
+            ("paid_on", "date"),
         ];
         c.execute(
-            &sql_upsert("lancamentos", &cols, new),
+            &sql_upsert("buckme_transactions", &cols, new),
             &[
                 &column!(v, |r| r.id as i64),
                 &column!(v, |r| r.date),
                 &column!(v, |r| text(&r.description)),
                 &column!(v, |r| r.amount_cents),
-                &column!(v, |r| r.kind.label()),
+                &column!(v, |r| kind_code(r.kind)),
                 &column!(v, |r| r.category_id.map(|i| i as i64)),
                 &column!(v, |r| text(&r.payment)),
                 &column!(v, |r| text(&r.notes)),
@@ -368,17 +372,17 @@ fn write_to(c: &mut impl GenericClient, d: &DataDiff) -> Res<()> {
             ],
         )?;
     }
-    for (v, new) in chunks_sql(&d.movements).into_iter().filter(|x| !x.0.is_empty()) {
+    for (v, new) in chunks_sql(&d.transfers).into_iter().filter(|x| !x.0.is_empty()) {
         let cols = [
             ("id", "bigint"),
-            ("data", "date"),
-            ("de_conta", "bigint"),
-            ("para_conta", "bigint"),
-            ("valor_centavos", "bigint"),
-            ("descricao", "text"),
+            ("date", "date"),
+            ("from_account", "bigint"),
+            ("to_account", "bigint"),
+            ("amount_cents", "bigint"),
+            ("description", "text"),
         ];
         c.execute(
-            &sql_upsert("movimentacoes", &cols, new),
+            &sql_upsert("buckme_transfers", &cols, new),
             &[
                 &column!(v, |r| r.id as i64),
                 &column!(v, |r| r.date),
@@ -390,15 +394,15 @@ fn write_to(c: &mut impl GenericClient, d: &DataDiff) -> Res<()> {
         )?;
     }
     if let Some(m) = &d.currency {
-        c.execute("UPDATE cofrinho SET moeda = $1", &[m])?;
+        c.execute("UPDATE buckme_settings SET currency = $1", &[m])?;
     }
     if let Some(m) = &d.goals {
-        c.execute("UPDATE cofrinho SET metas = $1", &[&m.to_vec()])?;
+        c.execute("UPDATE buckme_settings SET goals = $1", &[&m.to_vec()])?;
     }
-    to_remove(c, "contas", &d.accounts.removed)?;
-    to_remove(c, "categorias", &d.categories_page.removed)?;
-    to_remove(c, "lancamentos", &d.tx_count.removed)?;
-    to_remove(c, "movimentacoes", &d.movements.removed)
+    to_remove(c, "buckme_accounts", &d.accounts.removed)?;
+    to_remove(c, "buckme_categories", &d.categories.removed)?;
+    to_remove(c, "buckme_transactions", &d.transactions.removed)?;
+    to_remove(c, "buckme_transfers", &d.transfers.removed)
 }
 
 fn read_everything(c: &mut impl GenericClient) -> Res<Data> {
@@ -406,17 +410,17 @@ fn read_everything(c: &mut impl GenericClient) -> Res<Data> {
     let opt = |r: &postgres::Row, i: usize| r.get::<_, Option<i64>>(i).map(|v| v as u64);
     let mut d = Data::empty();
     d.accounts = c
-        .query("SELECT id, nome, tipo, cor FROM contas ORDER BY id", &[])?
+        .query("SELECT id, name, kind, color FROM buckme_accounts ORDER BY id", &[])?
         .iter()
         .map(|r| Account {
             id: id(r, 0),
             name: r.get(1),
-            kind: if r.get::<_, &str>(2) == "Dinheiro" { AccountKind::Cash } else { AccountKind::Bank },
+            kind: if r.get::<_, &str>(2) == "cash" { AccountKind::Cash } else { AccountKind::Bank },
             color: parse_color(r.get(3)),
         })
         .collect();
     d.categories = c
-        .query("SELECT id, nome, tipo, cor, limite_centavos, limite_desde, limite_sobra FROM categorias ORDER BY id", &[])?
+        .query("SELECT id, name, kind, color, limit_cents, limit_since, limit_carry FROM buckme_categories ORDER BY id", &[])?
         .iter()
         .map(|r| Category {
             id: id(r, 0),
@@ -430,9 +434,8 @@ fn read_everything(c: &mut impl GenericClient) -> Res<Data> {
         .collect();
     d.transactions = c
         .query(
-            "SELECT id, data, descricao, valor_centavos, tipo, categoria_id, pagamento, observacao, conta_id,
-                    fatura, pago_em
-             FROM lancamentos ORDER BY id",
+            "SELECT id, date, description, amount_cents, kind, category_id, payment, notes, account_id, is_bill, paid_on
+             FROM buckme_transactions ORDER BY id",
             &[],
         )?
         .iter()
@@ -451,7 +454,7 @@ fn read_everything(c: &mut impl GenericClient) -> Res<Data> {
         })
         .collect();
     d.transfers = c
-        .query("SELECT id, data, de_conta, para_conta, valor_centavos, descricao FROM movimentacoes ORDER BY id", &[])?
+        .query("SELECT id, date, from_account, to_account, amount_cents, description FROM buckme_transfers ORDER BY id", &[])?
         .iter()
         .map(|r| Transfer {
             id: id(r, 0),
@@ -462,7 +465,7 @@ fn read_everything(c: &mut impl GenericClient) -> Res<Data> {
             description: r.get(5),
         })
         .collect();
-    let r = c.query_one("SELECT moeda, metas FROM cofrinho", &[])?;
+    let r = c.query_one("SELECT currency, goals FROM buckme_settings", &[])?;
     d.currency = r.get(0);
     d.goals = valid_goals(&r.get::<_, Vec<i64>>(1));
     d.fix_next_id();
@@ -487,10 +490,16 @@ pub struct SyncResult {
 /// Sends what changed and brings what is new. `None` = nothing changed on either side.
 /// With changes made offline (`offline`), only reads: the caller asks first.
 fn sync_now(cli: &mut Client, c: &LocalCopy) -> Res<Option<SyncResult>> {
-    let exists = cli.query_one("SELECT to_regclass('public.cofrinho') IS NOT NULL", &[])?.get::<_, bool>(0);
+    const FIND_TABLES: &str = "SELECT to_regclass('public.buckme_settings') IS NOT NULL, to_regclass('public.cofrinho') IS NOT NULL";
+    let mut found = cli.query_one(FIND_TABLES, &[])?;
+    if found.get(1) {
+        crate::legacy::convert_database(cli, LOCK_KEY)?;
+        found = cli.query_one(FIND_TABLES, &[])?;
+    }
+    let exists: bool = found.get(0);
     if exists && c.offline && c.base.is_some() {
         let mut tx = cli.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
-        if let Some(r) = tx.query_opt("SELECT banco_id, revisao, versao FROM cofrinho", &[])? {
+        if let Some(r) = tx.query_opt("SELECT database_id, revision, schema_version FROM buckme_settings", &[])? {
             let (id, revision, version): (String, i64, i32) = (r.get(0), r.get(1), r.get(2));
             // another database, or one restored from a backup, follows the usual path
             if Some(&id) == c.database_id.as_ref() && revision >= c.revision && version == SCHEMA_VERSION {
@@ -500,7 +509,7 @@ fn sync_now(cli: &mut Client, c: &LocalCopy) -> Res<Option<SyncResult>> {
         }
     }
     if exists && !c.pending() {
-        let r = cli.query_opt("SELECT banco_id, revisao, versao FROM cofrinho", &[])?;
+        let r = cli.query_opt("SELECT database_id, revision, schema_version FROM buckme_settings", &[])?;
         if r.is_some_and(|r| Some(r.get::<_, String>(0)) == c.database_id && r.get::<_, i64>(1) == c.revision && r.get::<_, i32>(2) == SCHEMA_VERSION) {
             return Ok(None);
         }
@@ -512,8 +521,8 @@ fn sync_now(cli: &mut Client, c: &LocalCopy) -> Res<Option<SyncResult>> {
         tx.batch_execute(TABLES)?;
     }
     // This row is the lock of every device: one syncs at a time.
-    let goal = tx.query_opt("SELECT banco_id, versao, revisao FROM cofrinho FOR UPDATE", &[])?;
-    let (database_id, revision, replaced) = match goal {
+    let settings = tx.query_opt("SELECT database_id, schema_version, revision FROM buckme_settings FOR UPDATE", &[])?;
+    let (database_id, revision, replaced) = match settings {
         None => {
             // New (or wiped) database: receives everything that exists here.
             let database_id: String = tx.query_one("SELECT gen_random_uuid()::text", &[])?.get(0);
@@ -521,7 +530,7 @@ fn sync_now(cli: &mut Client, c: &LocalCopy) -> Res<Option<SyncResult>> {
             empty.dark_mode = c.data.dark_mode;
             write_to(&mut tx, &DataDiff::between(&empty, &c.data))?;
             tx.execute(
-                "INSERT INTO cofrinho (banco_id, versao, revisao, moeda, metas) VALUES ($1, $2, 1, $3, $4)",
+                "INSERT INTO buckme_settings (database_id, schema_version, revision, currency, goals) VALUES ($1, $2, 1, $3, $4)",
                 &[&database_id, &SCHEMA_VERSION, &c.data.currency, &c.data.goals.to_vec()],
             )?;
             (database_id, 1, false)
@@ -529,20 +538,7 @@ fn sync_now(cli: &mut Client, c: &LocalCopy) -> Res<Option<SyncResult>> {
         Some(r) => {
             let (id, version, rev): (String, i32, i64) = (r.get(0), r.get(1), r.get(2));
             if version > SCHEMA_VERSION {
-                return Err(Failure::Other("O banco foi atualizado por uma versão mais nova do app. Atualize este também.".into()));
-            }
-            if version < SCHEMA_VERSION {
-                tx.batch_execute(
-                    "ALTER TABLE lancamentos ADD COLUMN IF NOT EXISTS fatura boolean NOT NULL DEFAULT false;
-                     ALTER TABLE lancamentos ADD COLUMN IF NOT EXISTS pago_em date;
-                     ALTER TABLE cofrinho ADD COLUMN IF NOT EXISTS moeda text NOT NULL DEFAULT 'BRL';
-                     ALTER TABLE cofrinho ADD COLUMN IF NOT EXISTS metas bigint[] NOT NULL DEFAULT '{50000,100000,200000}';
-                     ALTER TABLE categorias ADD COLUMN IF NOT EXISTS limite_desde date;
-                     ALTER TABLE categorias ADD COLUMN IF NOT EXISTS limite_sobra bigint NOT NULL DEFAULT 0;
-                     UPDATE categorias SET limite_desde = date_trunc('month', current_date)::date
-                      WHERE limite_centavos > 0 AND limite_desde IS NULL",
-                )?;
-                tx.execute("UPDATE cofrinho SET versao = $1", &[&SCHEMA_VERSION])?;
+                return Err(Failure::Other(t!("A newer version of the app updated the database. Update this one too.").into()));
             }
             match &c.base {
                 // Restored from a backup: what is in the database now wins.
@@ -552,7 +548,7 @@ fn sync_now(cli: &mut Client, c: &LocalCopy) -> Res<Option<SyncResult>> {
                         (id, rev, false)
                     } else {
                         write_to(&mut tx, &d)?;
-                        tx.execute("UPDATE cofrinho SET revisao = revisao + 1", &[])?;
+                        tx.execute("UPDATE buckme_settings SET revision = revision + 1", &[])?;
                         (id, rev + 1, false)
                     }
                 }
@@ -626,21 +622,21 @@ impl Worker {
 #[derive(Default)]
 pub struct Session {
     cli: Option<Client>,
-    com: Option<Address>,
+    address: Option<Address>,
 }
 
 impl Session {
     /// Sends what changed and brings the news. `None` = nothing changed on either side.
     pub fn swap(&mut self, e: &Address, c: &LocalCopy) -> Result<Option<SyncResult>, Failure> {
-        if self.com.as_ref() != Some(e) {
-            (self.cli, self.com) = (None, Some(e.clone()));
+        if self.address.as_ref() != Some(e) {
+            (self.cli, self.address) = (None, Some(e.clone()));
         }
         attempt(&mut self.cli, Some(e), c)
     }
 }
 
 fn attempt(cli: &mut Option<Client>, e: Option<&Address>, c: &LocalCopy) -> Res<Option<SyncResult>> {
-    let e = e.ok_or_else(|| Failure::Other("Nenhum banco configurado.".into()))?;
+    let e = e.ok_or_else(|| Failure::Other(t!("No database set up.").into()))?;
     let reused = cli.as_ref().is_some_and(|c| !c.is_closed());
     if !reused {
         *cli = Some(open_connection(e)?);
@@ -708,7 +704,7 @@ mod tests {
 
     impl Device {
         fn new(e: &Address, d: Data) -> Self {
-            Device { c: LocalCopy::new_version(d), cli: None, e: e.clone() }
+            Device { c: LocalCopy::new(d), cli: None, e: e.clone() }
         }
         fn sync(&mut self) -> Option<SyncResult> {
             let r = attempt(&mut self.cli, Some(&self.e), &self.c).unwrap();
@@ -728,9 +724,9 @@ mod tests {
                 description: desc.into(),
                 amount_cents: v,
                 kind: Kind::Expense,
-                category_id: self.c.data.find_category("Mercado", Kind::Expense),
-                payment: "Pix".into(),
-                notes: "ação 'aspas' \"duplas\"".into(),
+                category_id: self.c.data.find_category("Groceries", Kind::Expense),
+                payment: "pix".into(),
+                notes: "ação 'single' \"double\"".into(),
                 account_id: self.c.data.default_account(),
                 is_bill: false,
                 paid_on: None,
@@ -749,73 +745,73 @@ mod tests {
         let Some(e) = clean_database("t_relink") else { return };
         let mut pc = Device::new(&e, Data::with_defaults());
         pc.sync();
-        let mut cel = Device::new(&e, Data::with_defaults());
-        cel.sync();
-        pc.to_spend("Padaria", 1500);
+        let mut phone = Device::new(&e, Data::with_defaults());
+        phone.sync();
+        pc.to_spend("Bakery", 1500);
         pc.sync();
-        cel.to_spend("padaria", 1500);
-        cel.to_spend("Uber", 2300);
-        cel.c.offline = true;
+        phone.to_spend("bakery", 1500);
+        phone.to_spend("Uber", 2300);
+        phone.c.offline = true;
 
-        let r = attempt(&mut cel.cli, Some(&e), &cel.c).unwrap().unwrap();
+        let r = attempt(&mut phone.cli, Some(&e), &phone.c).unwrap().unwrap();
         assert!(r.read_only_pass && r.remote.transactions.len() == 1);
-        assert!(pc.sync().is_none(), "nada chegou ao banco");
-        let mut v = Relink::between(cel.c.base.as_ref().unwrap(), &cel.c.data, &r.remote).unwrap();
-        assert_eq!((v.items.len(), v.account()), (2, (1, 1)));
+        assert!(pc.sync().is_none(), "nothing reached the database");
+        let mut v = Relink::between(phone.c.base.as_ref().unwrap(), &phone.c.data, &r.remote).unwrap();
+        assert_eq!((v.items.len(), v.position()), (2, (1, 1)));
         v.answer(false);
-        v.finish_relink(&mut cel.c.data);
-        cel.c.offline = false;
-        cel.sync();
+        v.finish_relink(&mut phone.c.data);
+        phone.c.offline = false;
+        phone.sync();
         pc.sync();
         let mut d = pc.descs();
         d.sort();
-        assert_eq!(d, ["Padaria", "Uber"]);
-        assert_eq!(cel.descs().len(), 2);
+        assert_eq!(d, ["Bakery", "Uber"]);
+        assert_eq!(phone.descs().len(), 2);
     }
 
     #[test]
     fn two_devices_on_the_same_database() {
         let Some(e) = clean_database("t_two") else { return };
         let mut pc = Device::new(&e, Data::with_defaults());
-        pc.to_spend("antigo", 1000);
+        pc.to_spend("old", 1000);
         let account = pc.c.data.default_account();
         let id = pc.c.data.new_id();
         let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
-        pc.c.data.transfers.push(Transfer { id, date: today, from: None, to: account, amount_cents: 5000, description: "Saldo inicial".into() });
+        pc.c.data.transfers.push(Transfer { id, date: today, from: None, to: account, amount_cents: 5000, description: "Opening balance".into() });
         let before = pc.c.data.clone();
         let r = pc.sync().unwrap();
         assert!(!r.replaced);
-        assert!(DataDiff::between(&before, &pc.c.data).empty(), "o que volta do banco é idêntico ao enviado");
+        assert!(DataDiff::between(&before, &pc.c.data).empty(), "what comes back is identical to what was sent");
         assert_eq!(pc.c.data.balance_until(today), 4000);
-        assert!(pc.sync().is_none(), "sem mudanças não há o que fazer");
+        assert!(pc.sync().is_none(), "no changes, nothing to do");
 
         // a new phone joins with default data and gets the one in the database, without mixing
-        let mut cel = Device::new(&e, Data::with_defaults());
-        assert!(cel.sync().unwrap().replaced);
-        assert!(DataDiff::between(&pc.c.data, &cel.c.data).empty());
+        let mut phone = Device::new(&e, Data::with_defaults());
+        assert!(phone.sync().unwrap().replaced);
+        assert!(DataDiff::between(&pc.c.data, &phone.c.data).empty());
 
         // both add entries at the same time, without internet between them
-        let a = pc.to_spend("do pc", 100);
-        let b = cel.to_spend("do celular", 200);
+        let a = pc.to_spend("from the pc", 100);
+        let b = phone.to_spend("from the phone", 200);
         assert_ne!(a, b);
         pc.sync();
-        cel.sync();
+        phone.sync();
         pc.sync();
-        assert_eq!(pc.descs(), cel.descs());
+        assert_eq!(pc.descs(), phone.descs());
         assert_eq!(pc.c.data.transactions.len(), 3);
 
         // one deletes, the other edits the same row: it stays deleted
-        cel.c.data.transactions.retain(|t| t.id != a);
-        cel.sync();
+        phone.c.data.transactions.retain(|t| t.id != a);
+        phone.sync();
         pc.c.data.transactions.iter_mut().find(|t| t.id == a).unwrap().amount_cents = 999;
         pc.sync();
-        assert!(!pc.descs().contains(&"do pc"));
+        assert!(!pc.descs().contains(&"from the pc"));
 
         // an edit reaches the other side
         pc.c.data.transactions.iter_mut().find(|t| t.id == b).unwrap().amount_cents = 250;
         pc.sync();
-        cel.sync();
-        assert_eq!(cel.c.data.transactions.iter().find(|t| t.id == b).unwrap().amount_cents, 250);
+        phone.sync();
+        assert_eq!(phone.c.data.transactions.iter().find(|t| t.id == b).unwrap().amount_cents, 250);
     }
 
     #[test]
@@ -825,7 +821,7 @@ mod tests {
         pc.to_spend("one", 100);
         pc.sync();
         // the host lost everything: the PC sends it back instead of erasing itself
-        open_connection(&e).unwrap().batch_execute("DROP TABLE cofrinho, contas, categorias, lancamentos, movimentacoes").unwrap();
+        open_connection(&e).unwrap().batch_execute("DROP TABLE buckme_settings, buckme_accounts, buckme_categories, buckme_transactions, buckme_transfers").unwrap();
         pc.sync();
         assert_eq!(pc.descs(), ["one"]);
         let mut other = Device::new(&e, Data::with_defaults());
@@ -834,7 +830,7 @@ mod tests {
         // old backup restored: the revision goes back, and the app tells it replaced the data
         pc.to_spend("two", 100);
         pc.sync();
-        open_connection(&e).unwrap().batch_execute("DELETE FROM lancamentos WHERE descricao = 'two'; UPDATE cofrinho SET revisao = 1").unwrap();
+        open_connection(&e).unwrap().batch_execute("DELETE FROM buckme_transactions WHERE description = 'two'; UPDATE buckme_settings SET revision = 1").unwrap();
         assert!(pc.sync().unwrap().replaced);
         assert_eq!(pc.descs(), ["one"]);
     }
@@ -849,48 +845,107 @@ mod tests {
         let t = pc.c.data.transactions.last_mut().unwrap();
         (t.date, t.is_bill) = (day(10), true);
         pc.sync();
-        let mut cel = Device::new(&e, Data::with_defaults());
-        cel.sync();
+        let mut phone = Device::new(&e, Data::with_defaults());
+        phone.sync();
         let view = |a: &Device| a.c.data.transactions.iter().find(|t| t.id == id).map(|t| (t.date, t.is_bill, t.paid_on)).unwrap();
-        assert_eq!(view(&cel), (day(10), true, None));
+        assert_eq!(view(&phone), (day(10), true, None));
         for paid in [Some(day(8)), None] {
-            cel.c.data.transactions.iter_mut().find(|t| t.id == id).unwrap().paid_on = paid;
-            cel.sync();
+            phone.c.data.transactions.iter_mut().find(|t| t.id == id).unwrap().paid_on = paid;
+            phone.sync();
             pc.sync();
             assert_eq!(view(&pc), (day(10), true, paid));
         }
     }
 
-    /// Database created by the first version of the app, without the bill columns.
-    #[test]
-    fn old_database_gains_the_new_columns() {
-        let Some(e) = clean_database("t_old") else { return };
-        let mut pc = Device::new(&e, Data::with_defaults());
-        pc.to_spend("antigo", 700);
-        pc.sync();
-        open_connection(&e)
-            .unwrap()
-            .batch_execute("ALTER TABLE lancamentos DROP COLUMN fatura, DROP COLUMN pago_em;
-                 ALTER TABLE cofrinho DROP COLUMN moeda, DROP COLUMN metas; UPDATE cofrinho SET versao = 1;
-                 ALTER TABLE categorias DROP COLUMN limite_desde, DROP COLUMN limite_sobra;
-                 UPDATE categorias SET limite_centavos = 50000 WHERE nome = 'Lazer'")
+    /// The tables of 1.0, with the rows of a device that already used them.
+    fn old_database(name: &str, version: u32) -> Option<Address> {
+        let e = clean_database(name)?;
+        let mut c = open_connection(&e).unwrap();
+        c.batch_execute(crate::legacy::OLD_TABLES).unwrap();
+        c.batch_execute(
+            "INSERT INTO cofrinho (banco_id, versao, revisao, moeda, metas) VALUES ('same-id', 5, 7, 'EUR', '{250000,500000,1000000}');
+             INSERT INTO contas VALUES (1, 'Banco', 'Banco', '#010203'), (2, 'Carteira', 'Dinheiro', '#010203');
+             INSERT INTO categorias VALUES (3, 'Lazer', 'Despesa', '#010203', 50000, '2026-11-01', -700), (4, 'Salário', 'Receita', '#010203', 0, NULL, 0);
+             INSERT INTO lancamentos VALUES (1883000000000000001, '2026-12-30', 'Cinema', 700, 'Despesa', 3, 'Cartão de crédito', 'n', 1, true, '2026-12-31'),
+                                            (6, '2026-12-05', 'Salário', 900000, 'Receita', 4, 'Cheque', '', 1, false, NULL);
+             INSERT INTO movimentacoes VALUES (7, '2026-12-30', 1, 2, 100, 'Transferência'), (8, '2026-12-30', NULL, 2, 50, 'Saldo inicial')",
+        )
+        .unwrap();
+        if version == 1 {
+            c.batch_execute(
+                "ALTER TABLE lancamentos DROP COLUMN fatura, DROP COLUMN pago_em; ALTER TABLE cofrinho DROP COLUMN moeda, DROP COLUMN metas;
+                 ALTER TABLE categorias DROP COLUMN limite_desde, DROP COLUMN limite_sobra; UPDATE cofrinho SET versao = 1",
+            )
             .unwrap();
-        assert!(!pc.sync().unwrap().replaced, "atualizar as tabelas não troca os dados");
-        assert_eq!(pc.descs(), ["antigo"]);
+        }
+        Some(e)
+    }
+
+    #[test]
+    fn database_of_the_first_release_becomes_english_with_everything_in_it() {
+        let Some(e) = old_database("t_old", 5) else { return };
+        let mut pc = Device::new(&e, Data::with_defaults());
+        assert!(pc.sync().unwrap().replaced);
+        let d = &pc.c.data;
+        let day = |m, d| NaiveDate::from_ymd_opt(2026, m, d);
+        assert_eq!((d.currency.as_str(), d.goals, pc.c.database_id.as_deref()), ("EUR", [250_000, 500_000, 1_000_000], Some("same-id")));
+        assert_eq!(d.accounts.iter().map(|a| (a.name.as_str(), a.kind)).collect::<Vec<_>>(), [("Banco", AccountKind::Bank), ("Carteira", AccountKind::Cash)]);
+        assert_eq!((d.categories[0].kind, d.categories[0].budget_cents, d.categories[0].limit_since, d.categories[0].limit_carry), (Kind::Expense, 50000, day(11, 1), -700));
+        let t = d.transactions.iter().find(|t| t.id == 1883000000000000001).unwrap();
+        assert_eq!((t.payment.as_str(), t.notes.as_str(), t.is_bill, t.paid_on, t.account_id), ("credit_card", "n", true, day(12, 31), Some(1)));
+        assert_eq!((d.transactions[0].kind, d.transactions[0].payment.as_str()), (Kind::Income, "Cheque"));
+        assert_eq!((d.transfers[0].name(), d.transfers[1].name()), ("Transfer".into(), "Saldo inicial".into()));
+        let mut c = open_connection(&e).unwrap();
+        let left: i64 = c.query_one("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name NOT LIKE 'buckme\\_%'", &[]).unwrap().get(0);
+        assert_eq!(left, 0, "no old table stays behind");
         assert!(pc.sync().is_none());
-        let leisure = pc.c.data.categories.iter().find(|c| c.name == "Lazer").unwrap();
-        assert!(leisure.budget_cents == 50000 && leisure.limit_since.is_some(), "limite antigo começa a acumular agora");
-        pc.c.data.transactions[0].is_bill = true;
-        assert_eq!(pc.c.data.currency, "BRL");
+    }
+
+    /// The device that updates keeps what it had not sent yet, and one that did not update
+    /// yet brings its rows along.
+    #[test]
+    fn devices_go_through_the_conversion_without_losing_anything() {
+        let Some(e) = old_database("t_between", 5) else { return };
+        let base = {
+            let mut reader = Device::new(&e, Data::with_defaults());
+            reader.sync();
+            reader.c.data
+        };
+        let mut pc = Device::new(&e, base.clone());
+        (pc.c.base, pc.c.database_id, pc.c.revision) = (Some(base), Some("same-id".into()), 7);
+        pc.to_spend("not sent yet", 100);
+        assert!(!pc.sync().unwrap().replaced);
+        assert_eq!(pc.descs().len(), 3);
+
+        // 1.0 does not find its tables, creates them again and sends everything it has
+        let mut c = open_connection(&e).unwrap();
+        c.batch_execute(crate::legacy::OLD_TABLES).unwrap();
+        c.batch_execute(
+            "INSERT INTO cofrinho (banco_id, versao, revisao) VALUES ('another-id', 5, 1);
+             INSERT INTO lancamentos (id, data, descricao, valor_centavos, tipo) VALUES (6, '2026-12-05', 'Salário', 1, 'Receita'), (9, '2026-12-31', 'From 1.0', 5, 'Despesa')",
+        )
+        .unwrap();
+        assert!(!pc.sync().unwrap().replaced);
+        assert!(pc.descs().contains(&"From 1.0") && pc.descs().len() == 4);
+        assert_eq!(pc.c.data.transactions.iter().find(|t| t.id == 6).unwrap().amount_cents, 900000, "today's row wins");
+        assert_eq!(pc.c.data.currency, "EUR");
+    }
+
+    /// Database created by the first test versions, without bills, currency, goals and leftovers.
+    #[test]
+    fn oldest_database_gains_what_it_did_not_have() {
+        let Some(e) = old_database("t_oldest", 1) else { return };
+        let mut pc = Device::new(&e, Data::with_defaults());
+        pc.sync();
+        let d = &pc.c.data;
+        assert_eq!((d.currency.as_str(), d.goals, d.transactions.len()), ("BRL", crate::mood::DEFAULT_GOALS, 2));
+        assert!(d.categories[0].budget_cents == 50000 && d.categories[0].limit_since.is_some(), "an old limit starts to accumulate now");
         pc.c.data.currency = "EUR".into();
-        assert_eq!(pc.c.data.goals, crate::mood::DEFAULT_GOALS);
         pc.c.data.goals = [250_000, 500_000, 1_000_000];
         pc.sync();
-        let mut cel = Device::new(&e, Data::with_defaults());
-        cel.sync();
-        assert!(cel.c.data.transactions[0].is_bill && cel.c.data.transactions[0].amount_cents == 700);
-        assert_eq!(cel.c.data.currency, "EUR", "a moeda principal vale para todos os aparelhos");
-        assert_eq!(cel.c.data.goals, [250_000, 500_000, 1_000_000], "as metas do mascote também");
+        let mut phone = Device::new(&e, Data::with_defaults());
+        phone.sync();
+        assert_eq!((phone.c.data.currency.as_str(), phone.c.data.goals), ("EUR", [250_000, 500_000, 1_000_000]), "they apply to every device");
     }
 
     /// The limit and its accumulated leftover apply on every device.
@@ -898,22 +953,22 @@ mod tests {
     fn limits_between_two_devices() {
         let Some(e) = clean_database("t_limits") else { return };
         let mut pc = Device::new(&e, Data::with_defaults());
-        let groceries = pc.c.data.find_category("Mercado", Kind::Expense);
+        let groceries = pc.c.data.find_category("Groceries", Kind::Expense);
         pc.c.data.set_limit(groceries.unwrap(), 120000, (2027, 1));
-        pc.to_spend("compra", 90000);
+        pc.to_spend("shopping", 90000);
         let t = pc.c.data.transactions.last_mut().unwrap();
         (t.date, t.category_id) = (NaiveDate::from_ymd_opt(2027, 1, 9).unwrap(), groceries);
         pc.sync();
-        let mut cel = Device::new(&e, Data::with_defaults());
-        cel.sync();
-        assert_eq!(cel.c.data.limits((2027, 2))[0].total(), 150000);
+        let mut phone = Device::new(&e, Data::with_defaults());
+        phone.sync();
+        assert_eq!(phone.c.data.limits((2027, 2))[0].total(), 150000);
         // the phone changes the limit in February: January's leftover stays on the PC
-        cel.c.data.set_limit(groceries.unwrap(), 100000, (2027, 2));
-        cel.sync();
+        phone.c.data.set_limit(groceries.unwrap(), 100000, (2027, 2));
+        phone.sync();
         pc.sync();
         let l = &pc.c.data.limits((2027, 2))[0];
         assert_eq!((l.monthly, l.leftover), (100000, 30000));
-        assert_eq!(pc.c.data.categories, cel.c.data.categories);
+        assert_eq!(pc.c.data.categories, phone.c.data.categories);
     }
 
     #[test]
@@ -948,14 +1003,14 @@ mod tests {
         let Some(mut e) = clean_database("t_errors") else { return };
         let failure = |e: &Address| open_connection(e).err().unwrap();
         e.allow_without_tls = false;
-        assert_eq!(failure(&e), Failure::NoTls, "nunca cai para conexão aberta sozinho");
+        assert_eq!(failure(&e), Failure::NoTls, "never falls back to an open connection by itself");
         e.allow_without_tls = true;
         let valid = e.clone();
-        e.password = "errada".into();
-        assert!(failure(&e).text().contains("senha"));
+        e.password = "wrong".into();
+        assert!(failure(&e).text().contains("password"));
         e = valid.clone();
         e.database = "missing".into();
-        assert!(failure(&e).text().contains("não existe"));
+        assert!(failure(&e).text().contains("does not exist"));
         e = valid;
         e.port = 1;
         assert_eq!(failure(&e), Failure::NoConnection);

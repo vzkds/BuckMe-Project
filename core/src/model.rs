@@ -1,26 +1,28 @@
 //! App data (categories and transactions) and how it is saved.
 
+use crate::i18n::{is_translation, tr};
+use crate::{key, t};
 use crate::mood::{valid_goals, Goals, DEFAULT_GOALS};
 use crate::util::YearMonth;
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
-use std::{fs, io};
+
+/// Goes up when the meaning of the data changes, and old apps must not touch it.
+pub const VERSION: u32 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
-    #[serde(rename = "Despesa")]
     Expense,
-    #[serde(rename = "Receita")]
     Income,
 }
 
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Expense => "Despesa",
-            Kind::Income => "Receita",
+            Kind::Expense => t!("Expense"),
+            Kind::Income => t!("Income"),
         }
     }
 }
@@ -37,11 +39,9 @@ pub struct Category {
     /// First day of the month in which today's limit started to apply: from there on the
     /// leftover of each month accumulates.
     #[serde(default)]
-    #[serde(rename = "limite_desde")]
     pub limit_since: Option<NaiveDate>,
     /// What was already accumulated when this limit started. Negative is excess to deduct.
     #[serde(default)]
-    #[serde(rename = "limite_sobra")]
     pub limit_carry: i64,
 }
 
@@ -129,27 +129,24 @@ pub struct Transaction {
     pub account_id: Option<u64>,
     /// Bill (installment, invoice, subscription): `date` is the due date.
     #[serde(default)]
-    #[serde(rename = "fatura")]
     pub is_bill: bool,
     /// Day the bill was paid. Only applies when `is_bill` is true.
     #[serde(default)]
-    #[serde(rename = "pago_em")]
     pub paid_on: Option<NaiveDate>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
 pub enum AccountKind {
-    #[serde(rename = "Banco")]
     Bank,
-    #[serde(rename = "Dinheiro")]
     Cash,
 }
 
 impl AccountKind {
     pub fn label(self) -> &'static str {
         match self {
-            AccountKind::Bank => "Conta no banco",
-            AccountKind::Cash => "Dinheiro em mão",
+            AccountKind::Bank => t!("Bank account"),
+            AccountKind::Cash => t!("Cash in hand"),
         }
     }
 }
@@ -171,6 +168,7 @@ pub struct Transfer {
     pub from: Option<u64>,
     pub to: Option<u64>,
     pub amount_cents: i64,
+    /// Empty in what the app creates by itself: it shows in the language of the reader.
     #[serde(default)]
     pub description: String,
 }
@@ -189,10 +187,16 @@ impl Transfer {
     }
     pub fn kind_label(&self) -> &'static str {
         if self.from.is_some() && self.to.is_some() {
-            "Transferência"
+            t!("Transfer")
         } else {
-            "Ajuste de saldo"
+            t!("Balance adjustment")
         }
+    }
+
+    /// What the user wrote, or what it was.
+    pub fn name(&self) -> String {
+        let written = self.description.trim();
+        if written.is_empty() { self.kind_label().into() } else { written.into() }
     }
 }
 
@@ -247,13 +251,6 @@ impl Bills {
     }
 }
 
-/// "Notebook (3/10)": description numbered when repeating over the next months.
-fn is_installment(desc: &str) -> bool {
-    let Some((_, end)) = desc.trim_end().rsplit_once('(') else { return false };
-    let Some((a, b)) = end.strip_suffix(')').and_then(|x| x.split_once('/')) else { return false };
-    matches!((a.parse::<u32>(), b.parse::<u32>()), (Ok(a), Ok(b)) if a >= 1 && a <= b && b > 1)
-}
-
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Data {
     #[serde(default)]
@@ -270,11 +267,9 @@ pub struct Data {
     pub dark_mode: Option<bool>,
     /// Code of the currency in which amounts are written.
     #[serde(default = "brl")]
-    #[serde(rename = "moeda")]
     pub currency: String,
     /// How much it takes for each mood of the mascot.
     #[serde(default = "default_goals")]
-    #[serde(rename = "metas")]
     pub goals: Goals,
 }
 
@@ -306,56 +301,87 @@ pub const PALETTE: [[u8; 3]; 16] = [
     [0xe0, 0x6c, 0x5a],
 ];
 
-/// Colors of the default categories: (name, old color, design color).
-const DEFAULT_COLORS: [(&str, [u8; 3], [u8; 3]); 15] = [
-    ("Moradia", [92, 107, 192], [0x75, 0x66, 0xee]),
-    ("Mercado", [102, 187, 106], [0x25, 0xbb, 0xa5]),
-    ("Alimentação fora", [255, 167, 38], [0xad, 0x80, 0xef]),
-    ("Transporte", [41, 182, 246], [0xff, 0xb6, 0x50]),
-    ("Contas da casa", [255, 213, 79], [0x98, 0x92, 0xcd]),
-    ("Saúde", [239, 83, 80], [0x56, 0xa3, 0xf6]),
-    ("Educação", [126, 87, 194], [0x41, 0x8d, 0xc6]),
-    ("Lazer", [236, 64, 122], [0xf6, 0x79, 0x94]),
-    ("Assinaturas", [171, 71, 188], [0xce, 0x6d, 0xc0]),
-    ("Compras", [0, 172, 193], [0xd5, 0x8d, 0x64]),
-    ("Outros", [120, 144, 156], [0x8c, 0x99, 0xae]),
-    ("Salário", [102, 187, 106], [0x1b, 0xb1, 0x84]),
-    ("Freelance", [38, 166, 154], [0x5a, 0x9a, 0xea]),
-    ("Investimentos", [212, 225, 87], [0xd8, 0xaf, 0x2b]),
-    ("Outras receitas", [156, 204, 101], [0x65, 0xb3, 0xb8]),
+pub(crate) const BANK_COLOR: [u8; 3] = [0x77, 0x66, 0xee];
+pub(crate) const CASH_COLOR: [u8; 3] = [0x21, 0xb6, 0x8b];
+
+/// What a new user finds, in their language. The first 11 are for expenses.
+pub(crate) const DEFAULT_CATEGORIES: [(&str, [u8; 3]); 15] = [
+    (key!("Housing"), [0x75, 0x66, 0xee]),
+    (key!("Groceries"), [0x25, 0xbb, 0xa5]),
+    (key!("Eating out"), [0xad, 0x80, 0xef]),
+    (key!("Transport"), [0xff, 0xb6, 0x50]),
+    (key!("Household bills"), [0x98, 0x92, 0xcd]),
+    (key!("Health"), [0x56, 0xa3, 0xf6]),
+    (key!("Education"), [0x41, 0x8d, 0xc6]),
+    (key!("Leisure"), [0xf6, 0x79, 0x94]),
+    (key!("Subscriptions"), [0xce, 0x6d, 0xc0]),
+    (key!("Shopping"), [0xd5, 0x8d, 0x64]),
+    (key!("Other"), [0x8c, 0x99, 0xae]),
+    (key!("Salary"), [0x1b, 0xb1, 0x84]),
+    (key!("Freelance"), [0x5a, 0x9a, 0xea]),
+    (key!("Investments"), [0xd8, 0xaf, 0x2b]),
+    (key!("Other income"), [0x65, 0xb3, 0xb8]),
 ];
 
-const OLD_BANK_COLOR: [u8; 3] = [66, 165, 245];
-const OLD_CASH_COLOR: [u8; 3] = [102, 187, 106];
-const BANK_COLOR: [u8; 3] = [0x77, 0x66, 0xee];
-const CASH_COLOR: [u8; 3] = [0x21, 0xb6, 0x8b];
-
-/// Keywords used to guess the category when importing statements.
+/// Words of bank statements that give the category away, without accents, in the languages
+/// of the app. The first match wins, so "uber eats" comes before "uber". A space marks the
+/// edge of a word.
+#[rustfmt::skip]
 const KEYWORDS: &[(&str, &[&str])] = &[
-    ("Mercado", &["mercado", "supermerc", "carrefour", "assai", "atacad", "pao de acucar", "hortifruti", "sacolao", "padaria"]),
-    ("Alimentação fora", &["ifood", "restaurante", "lanchonete", "burger", "pizza", "mcdonald", "bar ", "cafe", "rappi"]),
-    ("Transporte", &["uber", "99app", "99 ", "posto", "combust", "shell", "ipiranga", "petrobras", "estacion", "metro", "onibus", "bilhete", "pedagio", "sem parar"]),
-    ("Contas da casa", &["enel", "energia", "light", "cemig", "copel", "sabesp", "agua", "internet", "vivo", "claro", "tim ", "oi ", "net ", "gas "]),
-    ("Moradia", &["aluguel", "condominio", "iptu", "imobili"]),
-    ("Saúde", &["farmacia", "drogaria", "drogasil", "raia", "pague menos", "hospital", "clinica", "laborat", "unimed", "amil", "dentista"]),
-    ("Educação", &["escola", "faculdade", "curso", "udemy", "alura", "livraria"]),
-    ("Assinaturas", &["netflix", "spotify", "prime video", "amazon prime", "disney", "hbo", "max.com", "youtube", "apple.com", "google one", "deezer", "globoplay"]),
-    ("Lazer", &["cinema", "ingresso", "show", "steam", "playstation", "xbox", "viagem", "hotel", "airbnb"]),
-    ("Compras", &["amazon", "mercadolivre", "mercado livre", "shopee", "magalu", "aliexpress", "shein", "americanas", "renner", "riachuelo"]),
-    ("Salário", &["salario", "folha", "pagamento de salario", "proventos"]),
-    ("Investimentos", &["rendimento", "dividendo", "juros", "resgate", "cdb", "tesouro"]),
+    ("Subscriptions", &["netflix", "spotify", "prime video", "amazon prime", "disney", " hbo", "max.com", "youtube", "apple.com", "google one", "deezer", "globoplay", "crunchyroll"]),
+    ("Shopping", &["amazon", "mercadolivre", "mercado livre", "mercadolibre", "shopee", "magalu", "aliexpress", "shein", "americanas", "renner", "riachuelo", " ebay", " ikea", "zalando", "trendyol", "wildberries", " ozon", "rozetka", "rakuten", "taobao", "淘宝", "京东"]),
+    ("Groceries", &["mercado", "supermerc", "supermarket", "supermarkt", "supermarche", "grocer", "carrefour", " assai", "atacad", "pao de acucar", "hortifruti", "sacolao", "padaria", "panaderia", "walmart", "costco", "kroger", "tesco", " lidl", " aldi", " rewe", "edeka", "auchan", "conad", "esselunga", "migros", " bim ", "супермаркет", "продукты", "продукти", "пятерочка", "магнит", "сільпо", "スーパー", "イオン", "超市"]),
+    ("Eating out", &["ifood", "restaurant", "ristorante", "restoran", "lanchonete", "burger", "pizza", "mcdonald", " bar ", " cafe", "coffee", "starbucks", "rappi", "uber eats", "doordash", "deliveroo", "lieferando", "glovo", "yemeksepeti", "ресторан", "кафе", "レストラン", "カフェ", "餐厅", "外卖", "美团"]),
+    ("Transport", &["uber", "99app", " 99 ", " taxi", " taksi", "cabify", " lyft", " bolt ", " posto ", "combust", "gasolin", " fuel", "tankstelle", "benzin", "shell", "ipiranga", "petrobras", "estacion", "parking", "parkplatz", "metro", "onibus", " bus ", " train ", "bilhete", "pedagio", "sem parar", "такси", "таксі", "бензин", "タクシー", "電車", "地铁", "滴滴", "加油"]),
+    ("Household bills", &[" enel", "energia", "electric", " strom ", " light ", "cemig", "copel", "sabesp", " agua", " water ", "internet", " vivo ", " claro ", " tim ", " oi ", " net ", " gas ", "elektrik", "電気", "水道", "电费", "水费"]),
+    ("Housing", &["aluguel", "alquiler", "condominio", " iptu", "imobili", " rent ", "mortgage", "hypothek", " miete", " loyer", "affitto", " kira ", "аренда", "оренда", "家賃", "房租"]),
+    ("Health", &["farmacia", "pharmac", "apotheke", "eczane", "drogaria", "drogasil", " raia ", "pague menos", "hospital", "clinic", "laborat", "unimed", " amil ", "dentist", "аптека", "薬局", "病院", "药店", "医院"]),
+    ("Education", &["escola", "escuela", "colegio", "faculdade", "universi", " curso", " course", " school", " schule", "scuola", " ecole", " okul", "udemy", "alura", "livraria", "школа", "学校"]),
+    ("Leisure", &["cinema", " cine ", " kino", "ingresso", " show ", "concert", "steam", "playstation", " xbox", "nintendo", "viagem", " hotel", "airbnb", "booking", "кино", "кіно", "映画", "电影"]),
+    ("Salary", &["salario", " salary", "salaire", "payroll", "gehalt", "stipendio", " maas ", "folha", "proventos", "зарплата", "給与", "給料", "工资"]),
+    ("Investments", &["rendimento", "dividend", " juros", " interest ", "intereses", " zinsen", "resgate", " cdb", "tesouro", "дивиденды", "配当", "利息"]),
 ];
+
+/// How something was paid. The code is what gets saved.
+const PAYMENT_METHODS: [(&str, &str); 7] = [
+    ("pix", "Pix"),
+    ("credit_card", key!("Credit card")),
+    ("debit_card", key!("Debit card")),
+    ("cash", key!("Cash")),
+    ("boleto", "Boleto"),
+    ("transfer", key!("Bank transfer")),
+    ("other", key!("Another way")),
+];
+
+/// The code of the methods the app offers.
+pub fn payment_codes() -> impl Iterator<Item = &'static str> {
+    PAYMENT_METHODS.iter().map(|p| p.0)
+}
+
+/// To show. What came from a spreadsheet and is not a known method stays as it is.
+pub fn payment_name(code: &str) -> &str {
+    PAYMENT_METHODS.iter().find(|p| p.0 == code).map_or(code, |p| tr(p.1))
+}
+
+/// The opposite: a name in any language becomes the code.
+pub fn payment_code(name: &str) -> String {
+    PAYMENT_METHODS.iter().find(|p| p.0 == name || is_translation(name, p.1)).map_or(name, |p| p.0).to_string()
+}
 
 pub fn without_accents(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {
-            'á' | 'à' | 'ã' | 'â' => 'a',
-            'é' | 'ê' => 'e',
-            'í' => 'i',
-            'ó' | 'õ' | 'ô' => 'o',
-            'ú' | 'ü' => 'u',
+            'á' | 'à' | 'ã' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' | 'ı' => 'i',
+            'ó' | 'ò' | 'õ' | 'ô' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
             'ç' => 'c',
+            'ñ' => 'n',
+            'ş' => 's',
+            'ğ' => 'g',
+            'ё' => 'е',
             o => o,
         })
         .collect()
@@ -364,7 +390,7 @@ pub fn without_accents(s: &str) -> String {
 impl Data {
     pub fn empty() -> Self {
         Data {
-            version: 4,
+            version: VERSION,
             next_id: 1,
             categories: vec![],
             transactions: vec![],
@@ -376,57 +402,29 @@ impl Data {
         }
     }
 
+    /// For who is starting: the usual categories and two accounts, in the current language.
     pub fn with_defaults() -> Self {
         let mut d = Data::empty();
-        for (i, (name, _, color)) in DEFAULT_COLORS.iter().enumerate() {
+        for (i, (name, color)) in DEFAULT_CATEGORIES.iter().enumerate() {
             let kind = if i < 11 { Kind::Expense } else { Kind::Income };
-            d.add_category(name, kind, *color, 0);
+            d.add_category(tr(name), kind, *color, 0);
         }
         d.migrate();
         d
     }
 
-    /// Updates data from old versions: creates the default accounts and puts
-    /// the old transactions in them (cash payments go to the cash account).
+    /// Brings data from old versions up to date, and makes sure there are accounts.
     pub fn migrate(&mut self) {
         self.goals = valid_goals(&self.goals);
         if self.accounts.is_empty() {
-            let bank = self.add_account("Banco", AccountKind::Bank, BANK_COLOR);
-            let cash_id = self.add_account("Dinheiro", AccountKind::Cash, CASH_COLOR);
+            let bank = self.add_account(t!("Bank"), AccountKind::Bank, BANK_COLOR);
+            let cash = self.add_account(t!("Cash"), AccountKind::Cash, CASH_COLOR);
             for t in self.transactions.iter_mut().filter(|t| t.account_id.is_none()) {
-                t.account_id = Some(if t.payment == "Dinheiro" { cash_id } else { bank });
+                t.account_id = Some(if t.payment == "cash" { cash } else { bank });
             }
         }
-        if self.version < 3 {
-            // New look: replaces only the default colors the user never changed.
-            for c in self.categories.iter_mut() {
-                if let Some((_, _, new)) = DEFAULT_COLORS.iter().find(|(n, old, _)| *n == c.name && *old == c.color) {
-                    c.color = *new;
-                }
-            }
-            for a in self.accounts.iter_mut() {
-                if a.name == "Banco" && a.color == OLD_BANK_COLOR {
-                    a.color = BANK_COLOR;
-                }
-                if a.name == "Dinheiro" && a.color == OLD_CASH_COLOR {
-                    a.color = CASH_COLOR;
-                }
-            }
-        }
-        if self.version < 4 {
-            // The "already paid" mark arrived: installments and future expenses become bills.
-            // The ones already due count as paid, so today's balance does not change.
-            let today = chrono::Local::now().date_naive();
-            for t in self.transactions.iter_mut().filter(|t| t.kind == Kind::Expense) {
-                if t.date > today || is_installment(&t.description) {
-                    t.is_bill = true;
-                    t.paid_on = (t.date <= today).then_some(t.date);
-                }
-            }
-            // New lilac look; dark mode stays on the sidebar button.
-            self.dark_mode = Some(false);
-        }
-        self.version = 4;
+        crate::legacy::upgrade(self);
+        self.version = VERSION;
     }
 
     /// Unique number even with several devices creating at the same time, without asking
@@ -466,7 +464,7 @@ impl Data {
     }
 
     pub fn account_name(&self, id: Option<u64>) -> String {
-        self.account(id).map(|a| a.name.clone()).unwrap_or_else(|| "Sem conta".into())
+        self.account(id).map(|a| a.name.clone()).unwrap_or_else(|| t!("No account").into())
     }
 
     pub fn account_color(&self, id: Option<u64>) -> [u8; 3] {
@@ -522,7 +520,7 @@ impl Data {
     }
 
     pub fn category_name(&self, id: Option<u64>) -> String {
-        self.category(id).map(|c| c.name.clone()).unwrap_or_else(|| "Sem categoria".into())
+        self.category(id).map(|c| c.name.clone()).unwrap_or_else(|| t!("No category").into())
     }
 
     pub fn category_color(&self, id: Option<u64>) -> [u8; 3] {
@@ -544,25 +542,21 @@ impl Data {
     /// Tries to guess the category from the history and from keywords.
     pub fn guess_category(&self, description: &str, kind: Kind) -> Option<u64> {
         let desc = without_accents(description.trim());
-        if let Some(t) = self
-            .transactions
-            .iter()
-            .rev()
-            .find(|t| t.kind == kind && t.category_id.is_some() && without_accents(&t.description) == desc)
-        {
+        let before = self.transactions.iter().rev().find(|t| t.kind == kind && t.category_id.is_some() && without_accents(&t.description) == desc);
+        if let Some(t) = before {
             return t.category_id;
         }
-        for (cat, words) in KEYWORDS {
-            if words.iter().any(|w| desc.contains(w)) {
-                if let Some(id) = self.find_category(cat, kind) {
-                    return Some(id);
-                }
-            }
-        }
-        match kind {
-            Kind::Expense => self.find_category("Outros", kind),
-            Kind::Income => self.find_category("Outras receitas", kind),
-        }
+        let words = format!(" {desc} ");
+        let guess = KEYWORDS.iter().filter(|k| k.1.iter().any(|w| words.contains(w))).find_map(|k| self.default_category(k.0, kind));
+        guess.or_else(|| match kind {
+            Kind::Expense => self.default_category("Other", kind),
+            Kind::Income => self.default_category("Other income", kind),
+        })
+    }
+
+    /// One of the categories of `with_defaults`, whatever the language it was created in.
+    pub fn default_category(&self, english: &str, kind: Kind) -> Option<u64> {
+        self.categories.iter().find(|c| c.kind == kind && is_translation(&c.name, english)).map(|c| c.id)
     }
 
     fn sum_bills(&self, filter: impl Fn(&Transaction) -> bool) -> Bills {
@@ -616,18 +610,18 @@ impl Data {
         let mut list: Vec<Limit> = Vec::new();
         let mut since: HashMap<u64, (usize, YearMonth)> = HashMap::new();
         for c in self.categories.iter().filter(|c| c.kind == Kind::Expense && c.budget_cents > 0) {
-            let home = c.limit_since.map_or(ym, |d| (d.year(), d.month()));
-            let months = months_between(home, ym);
+            let start = c.limit_since.map_or(ym, |d| (d.year(), d.month()));
+            let months = months_between(start, ym);
             let leftover = if months < 0 || c.limit_since.is_none() { 0 } else { c.limit_carry + months * c.budget_cents };
-            since.insert(c.id, (list.len(), home));
+            since.insert(c.id, (list.len(), start));
             list.push(Limit { id: c.id, name: c.name.clone(), color: c.color, monthly: c.budget_cents, leftover, spent: 0 });
         }
         for t in self.transactions.iter().filter(|t| t.kind == Kind::Expense) {
-            let Some((i, home)) = t.category_id.and_then(|id| since.get(&id)) else { continue };
+            let Some((i, start)) = t.category_id.and_then(|id| since.get(&id)) else { continue };
             let m = t.ym();
             if m == ym {
                 list[*i].spent += t.amount_cents;
-            } else if m >= *home && m < ym {
+            } else if m >= *start && m < ym {
                 list[*i].leftover -= t.amount_cents;
             }
         }
@@ -687,18 +681,12 @@ impl Data {
         tx + adj
     }
 
-    pub fn load(path: &Path) -> io::Result<Data> {
-        let text = fs::read_to_string(path)?;
-        let mut d: Data =
-            serde_json::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        d.migrate();
-        Ok(d)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::with_language;
 
     fn day(d: i64) -> NaiveDate {
         chrono::Local::now().date_naive() + chrono::Duration::days(d)
@@ -712,7 +700,7 @@ mod tests {
         let from_a: std::collections::HashSet<u64> = (0..20).map(|_| a.new_id()).collect();
         let from_b: std::collections::HashSet<u64> = (0..20).map(|_| b.new_id()).collect();
         assert_eq!((from_a.len(), from_b.len()), (20, 20));
-        assert!(from_a.intersection(&from_b).count() <= 1, "sorteio de verdade quase nunca repete");
+        assert!(from_a.intersection(&from_b).count() <= 1, "a real draw almost never repeats");
         assert!(from_a.iter().all(|i| *i >= pc.next_id));
     }
 
@@ -738,10 +726,10 @@ mod tests {
     #[test]
     fn leftover_limit_moves_to_the_next_month() {
         let mut d = Data::with_defaults();
-        let groceries = d.find_category("Mercado", Kind::Expense).unwrap();
+        let groceries = d.find_category("Groceries", Kind::Expense).unwrap();
         let month = |m: u32| (2027, m);
         let to_spend = |d: &mut Data, m: u32, amount: i64| {
-            let i = expense(d, "compra", NaiveDate::from_ymd_opt(2027, m, 15).unwrap(), amount);
+            let i = expense(d, "shopping", NaiveDate::from_ymd_opt(2027, m, 15).unwrap(), amount);
             d.transactions[i].category_id = Some(groceries);
         };
         let view = |d: &Data, m: u32| {
@@ -763,8 +751,8 @@ mod tests {
         assert_eq!(view(&d, 4).1, 1100_00);
         to_spend(&mut d, 4, 900_00);
         assert_eq!(view(&d, 4).3, Status::Safe);
-        assert_eq!(view(&d, 5).0, 200_00, "acumula de um mês para outro");
-        assert_eq!(view(&d, 7).0, 200_00 + 2 * 1200_00, "meses sem gasto somam o limite inteiro");
+        assert_eq!(view(&d, 5).0, 200_00, "adds up from month to month");
+        assert_eq!(view(&d, 7).0, 200_00 + 2 * 1200_00, "months without expenses add the whole limit");
 
         // changing the limit in May does not redo the math of the past
         d.set_limit(groceries, 1000_00, month(5));
@@ -790,12 +778,12 @@ mod tests {
     #[test]
     fn bill_only_leaves_the_balance_when_paid() {
         let mut d = Data::with_defaults();
-        let i = expense(&mut d, "luz", day(40), 5000);
+        let i = expense(&mut d, "electricity", day(40), 5000);
         d.transactions[i].fix_bill(day(0));
         assert!(d.transactions[i].to_pay());
-        assert_eq!(d.balance_until(day(90)), 0, "vencer não é pagar");
+        assert_eq!(d.balance_until(day(90)), 0, "due is not paid");
         d.transactions[i].paid_on = Some(day(0));
-        assert_eq!(d.balance_until(day(0)), -5000, "paga adiantada sai hoje");
+        assert_eq!(d.balance_until(day(0)), -5000, "paid early leaves today");
         assert_eq!(d.balance_by_kind(AccountKind::Bank, day(0)), -5000);
         let f = d.bills_in(d.transactions[i].ym());
         assert_eq!((f.installments, f.open_count, f.paid, f.missing()), (1, 0, 5000, 0));
@@ -805,20 +793,26 @@ mod tests {
         assert!(!d.transactions[i].is_bill && d.transactions[i].paid_on.is_none());
     }
 
+    /// Someone who used the app in Portuguese and changed the language keeps their categories.
     #[test]
-    fn old_data_migrates_without_changing_the_balance() {
-        let mut d = Data::with_defaults();
-        expense(&mut d, "mercado", day(-3), 100);
-        expense(&mut d, "tv (1/2)", day(-1), 200);
-        expense(&mut d, "tv (2/2)", day(30), 200);
-        d.version = 3;
-        d.migrate();
-        let v: Vec<_> = d.transactions.iter().map(|t| (t.is_bill, t.to_pay())).collect();
-        assert_eq!(v, [(false, false), (true, false), (true, true)]);
-        assert_eq!(d.balance_until(day(0)), -300);
-        assert_eq!(d.committed().missing(), 200);
-        for (s, ok) in [("a (2/10)", true), ("a (10/2)", false), ("a (1/1)", false), ("loja (centro)", false), ("24/12", false)] {
-            assert_eq!(is_installment(s), ok, "{s}");
+    fn guesses_the_category_in_any_language() {
+        let mut d = with_language("pt", Data::with_defaults);
+        assert_eq!((d.categories[1].name.as_str(), d.accounts[1].name.as_str()), ("Mercado", "Dinheiro"));
+        let name = |d: &Data, text: &str, kind| d.category_name(d.guess_category(text, kind));
+        for (text, category) in [("Uber Eats", "Alimentação fora"), ("UBER *TRIP", "Transporte"), ("Mercado Livre", "Compras"), ("Supermarket", "Mercado"), ("Rent", "Moradia"), ("current", "Outros"), ("家賃", "Moradia")] {
+            assert_eq!(name(&d, text, Kind::Expense), category, "{text}");
         }
+        assert_eq!(name(&d, "Payroll 12", Kind::Income), "Salário");
+        let i = expense(&mut d, "Current", day(0), 5);
+        d.transactions[i].category_id = d.find_category("Saude", Kind::Expense);
+        assert_eq!(name(&d, "current", Kind::Expense), "Saúde", "what the user chose before wins");
+    }
+
+    #[test]
+    fn payments_are_saved_as_codes() {
+        for (name, code) in [("Cash", "cash"), ("Dinheiro", "cash"), ("cartão de crédito", "credit_card"), ("pix", "pix"), ("Cheque", "Cheque"), ("", "")] {
+            assert_eq!(payment_code(name), code);
+        }
+        assert_eq!((payment_name("debit_card"), payment_name("Cheque")), ("Debit card", "Cheque"));
     }
 }

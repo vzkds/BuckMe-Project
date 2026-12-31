@@ -3,6 +3,8 @@
 
 use super::theme::*;
 use super::transition::{open_modal, slide};
+use crate::t;
+use buckme_core::i18n::tr;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Label, Layout, Margin, Pos2, Rect,
     Response, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
@@ -539,7 +541,7 @@ impl SortKey {
 }
 
 impl Sorting {
-    pub const fn new_version(column: &'static str, goes_down: bool) -> Self {
+    pub const fn new(column: &'static str, goes_down: bool) -> Self {
         Sorting { column, goes_down }
     }
 
@@ -603,16 +605,16 @@ impl<'a> Table<'a> {
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.line));
         for (c, (x, w)) in self.cols.iter().zip(&self.xs) {
             if c.right {
-                text_at(ui, pos2(x + w - self.pad, rect.center().y), Align2::RIGHT_CENTER, c.title, 12.0, 550.0, p.sub);
+                text_at(ui, pos2(x + w - self.pad, rect.center().y), Align2::RIGHT_CENTER, tr(c.title), 12.0, 550.0, p.sub);
                 continue;
             }
             let area = Rect::from_min_size(pos2(*x, rect.top()), vec2(*w, h));
             let resp = ui.interact(area, ui.scope_id().with(("sort", c.title)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Ordenar por {}", c.title)));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Sort by {column}", column = tr(c.title))));
             let active = sort.column == c.title;
             let goes_down = if active { sort.goes_down } else { c.largest_first };
             let color = if active { p.brand } else if resp.hovered() { p.ink } else { p.sub };
-            let t = text_at(ui, pos2(x + self.pad, rect.center().y), Align2::LEFT_CENTER, c.title, 12.0, if active { 650.0 } else { 550.0 }, color);
+            let t = text_at(ui, pos2(x + self.pad, rect.center().y), Align2::LEFT_CENTER, tr(c.title), 12.0, if active { 650.0 } else { 550.0 }, color);
             // little arrow: up grows, down shrinks
             if active || resp.hovered() {
                 let m = pos2(t.right() + 9.0, rect.center().y);
@@ -688,15 +690,15 @@ pub fn pager(ui: &mut Ui, page: &mut usize, pages: usize, left: impl FnOnce(&mut
     r.spacing_mut().item_spacing.x = 4.0;
     let pages = pages.max(1);
     if *page + 1 < pages {
-        if icon_button_sized(&mut r, Icon::ChevronRight, "Próxima página", false, true, 32.0, 16.0).clicked() {
+        if icon_button_sized(&mut r, Icon::ChevronRight, t!("Next page"), false, true, 32.0, 16.0).clicked() {
             *page += 1;
         }
     } else {
         r.add_space(32.0);
     }
-    r.label(rt(format!("{} de {}", *page + 1, pages), 12.0, 450.0, p.sub));
+    r.label(rt(t!("{value} of {total}", value = *page + 1, total = pages), 12.0, 450.0, p.sub));
     if *page > 0 {
-        if icon_button_sized(&mut r, Icon::ChevronLeft, "Página anterior", false, true, 32.0, 16.0).clicked() {
+        if icon_button_sized(&mut r, Icon::ChevronLeft, t!("Previous page"), false, true, 32.0, 16.0).clicked() {
             *page -= 1;
         }
     } else {
@@ -729,7 +731,7 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, title: &str, width: f32, tight: b
                 ui.horizontal(|ui| {
                     ui.label(rt(title, 17.0, 630.0, p.ink).extra_letter_spacing(-0.38));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, Icon::X, "Fechar", false).clicked() {
+                        if icon_button(ui, Icon::X, t!("Close"), false).clicked() {
                             close = true;
                         }
                     });
@@ -763,12 +765,12 @@ pub fn modal_footer_with_delete(ui: &mut Ui, label: &str, style: Btn, tight: boo
         if ActionButton::new(style, label).show(ui).clicked() {
             ok = true;
         }
-        if ActionButton::new(Btn::Default, "Cancelar").show(ui).clicked() {
+        if ActionButton::new(Btn::Default, t!("Cancel")).show(ui).clicked() {
             cancel = true;
         }
         if let Some(delete) = delete {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                *delete = ActionButton::new(Btn::Default, "Excluir").icon(Icon::Trash2).show(ui).clicked();
+                *delete = ActionButton::new(Btn::Default, t!("Delete")).icon(Icon::Trash2).show(ui).clicked();
             });
         }
     });

@@ -1,47 +1,63 @@
 //! Helpers: money, dates and CSV.
 
-use crate::exchange::main_currency;
+use crate::exchange::{main_currency, Currency};
+use crate::i18n::{capitalized, date_format, fill, formats};
 use chrono::{Datelike, Local, NaiveDate};
-
-pub const MONTHS: [&str; 12] = [
-    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro",
-    "Outubro", "Novembro", "Dezembro",
-];
-
-pub const MONTHS_SHORT: [&str; 12] = [
-    "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez",
-];
 
 pub type YearMonth = (i32, u32);
 
-/// Writes `amount` (an integer with `decimals` places) as "R$ 1.234,56".
-pub fn group_layers(amount: i128, decimals: u32, symbol: &str) -> String {
+/// "January", to start a line.
+pub fn month_name(month: u32) -> String {
+    capitalized(month_in_text(month))
+}
+
+/// "January" or "janeiro", for the middle of a sentence.
+pub fn month_in_text(month: u32) -> &'static str {
+    &formats().months[(month - 1) as usize]
+}
+
+pub fn month_short(month: u32) -> &'static str {
+    &formats().months_short[(month - 1) as usize]
+}
+
+/// Puts the symbol of the currency where the language wants it.
+fn with_symbol(negative: bool, number: &str, symbol: &str) -> String {
+    let pattern = &formats().money;
+    // "$5", but "CHF 5"
+    let glued = pattern.contains("{symbol}{amount}") && symbol.ends_with(|c: char| c.is_ascii_alphabetic());
+    let symbol = if glued { format!("{symbol} ") } else { symbol.to_string() };
+    format!("{}{}", if negative { "-" } else { "" }, fill(pattern, &[("symbol", &symbol), ("amount", &number)]))
+}
+
+/// Writes `amount` (an integer with `decimals` places) as "$1,234.56".
+pub fn write_amount(amount: i128, decimals: u32, symbol: &str) -> String {
+    let f = formats();
     let (abs, one) = (amount.unsigned_abs(), 10u128.pow(decimals));
     let whole_part = (abs / one).to_string();
     let mut s = String::new();
     for (i, ch) in whole_part.chars().enumerate() {
         if i > 0 && (whole_part.len() - i) % 3 == 0 {
-            s.push('.');
+            s.push(f.group);
         }
         s.push(ch);
     }
     if decimals > 0 {
-        s.push_str(&format!(",{:0width$}", abs % one, width = decimals as usize));
+        s.push_str(&format!("{}{:0width$}", f.decimal, abs % one, width = decimals as usize));
     }
-    format!("{}{symbol} {s}", if amount < 0 { "-" } else { "" })
+    with_symbol(amount < 0, &s, symbol)
 }
 
-/// Formats cents in the main currency: "R$ 1.234,56".
+/// Formats cents in the main currency: "$1,234.56".
 pub fn format_money(cents: i64) -> String {
     let m = main_currency();
     if m.decimals == 0 {
-        group_layers((cents as f64 / 100.0).round() as i128, 0, m.symbol)
+        write_amount((cents as f64 / 100.0).round() as i128, 0, m.symbol())
     } else {
-        group_layers(cents as i128, 2, m.symbol)
+        write_amount(cents as i128, 2, m.symbol())
     }
 }
 
-/// "R$ 1.234,56" or "− R$ 1.234,56" (typographic minus sign).
+/// "$1,234.56" or "− $1,234.56" (typographic minus sign).
 pub fn money_text(cents: i64) -> String {
     if cents < 0 {
         format!("\u{2212} {}", format_money(-cents))
@@ -50,15 +66,15 @@ pub fn money_text(cents: i64) -> String {
     }
 }
 
-/// Without the cents, for big numbers in little space: "R$ 1.235".
+/// Without the cents, for big numbers in little space: "$1,235".
 pub fn whole_money_text(cents: i64) -> String {
-    if cents.abs() < 100 {
-        return if cents == 0 { format!("{} 0", main_currency().symbol) } else { format_money(cents) };
+    if cents != 0 && cents.abs() < 100 {
+        return format_money(cents);
     }
-    group_layers((cents as f64 / 100.0).round() as i128, 0, main_currency().symbol)
+    write_amount((cents as f64 / 100.0).round() as i128, 0, main_currency().symbol())
 }
 
-/// Always signed: "+ R$ 1.500,00" / "− R$ 140,00".
+/// Always signed: "+ $1,500.00" / "− $140.00".
 pub fn signed_money_text(cents: i64) -> String {
     if cents < 0 {
         format!("\u{2212} {}", format_money(-cents))
@@ -67,112 +83,160 @@ pub fn signed_money_text(cents: i64) -> String {
     }
 }
 
-/// Short format for chart axes: "R$ 850", "R$ 2,5 mil".
+/// Short format for chart axes: "$850", "$2.5K".
 pub fn format_money_short(cents: i64) -> String {
-    let in_reais = cents as f64 / 100.0;
-    let fmt = |v: f64, suf: &str| {
-        let s = if (v - v.round()).abs() < 0.05 { format!("{:.0}", v) } else { format!("{:.1}", v) };
-        format!("{} {} {}", main_currency().symbol, s.replace('.', ","), suf)
+    let (f, units) = (formats(), cents as f64 / 100.0);
+    let short = |v: f64, pattern: &str| {
+        let v = v.abs();
+        let n = if (v - v.round()).abs() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}").replace('.', &f.decimal.to_string()) };
+        with_symbol(cents < 0, &fill(pattern, &[("n", &n)]), main_currency().symbol())
     };
-    if in_reais.abs() >= 1_000_000.0 {
-        fmt(in_reais / 1_000_000.0, "mi")
-    } else if in_reais.abs() >= 1_000.0 {
-        fmt(in_reais / 1_000.0, "mil")
+    if units.abs() >= 1_000_000.0 {
+        short(units / 1_000_000.0, &f.million)
+    } else if units.abs() >= 1_000.0 {
+        short(units / 1_000.0, &f.thousand)
     } else {
-        format!("{} {:.0}", main_currency().symbol, in_reais)
+        write_amount(units.round() as i128, 0, main_currency().symbol())
     }
 }
 
-/// Plain amount for CSV: "-1234,56".
+/// Plain amount for CSV: "-1234.56", with the decimal mark of the language.
 pub fn format_plain(cents: i64) -> String {
-    let neg = cents < 0;
     let abs = cents.unsigned_abs();
-    format!("{}{},{:02}", if neg { "-" } else { "" }, abs / 100, abs % 100)
+    format!("{}{}{}{:02}", if cents < 0 { "-" } else { "" }, abs / 100, formats().decimal, abs % 100)
 }
 
-/// Reads amounts such as "1.234,56", "1234,56", "1234.56", "R$ 50", "-12,3".
+/// An amount without the currency, for a text field.
+pub fn amount_for_field(m: &Currency, amount: f64) -> String {
+    m.write(amount).replace(m.symbol(), "").trim().to_string()
+}
+
+/// Splits "1,234.56" into ("1234", "56"), whatever the marks. When only the position could
+/// tell ("1,500"), the current language decides.
+fn split_number(s: &str) -> Option<(String, String)> {
+    let digits = |s: &str| s.chars().filter(|c| !matches!(c, ',' | '.')).collect::<String>();
+    let Some(at) = s.rfind([',', '.']) else { return Some((s.into(), String::new())) };
+    let (before, mark, after) = (&s[..at], s[at..].chars().next()?, &s[at + 1..]);
+    let other = if mark == ',' { '.' } else { ',' };
+    let groups = |t: &str| t.split([',', '.']).skip(1).all(|g| g.len() == 3);
+    if before.contains(mark) {
+        // twice the same mark: it can only separate thousands
+        return (groups(s) && !before.contains(other)).then(|| (digits(s), String::new()));
+    }
+    let zero = matches!(before, "" | "0");
+    if after.len() == 3 && !zero && !before.contains(other) && mark != formats().decimal {
+        return Some((digits(s), String::new()));
+    }
+    groups(before).then(|| (digits(before), after.to_string()))
+}
+
+/// Reads amounts such as "1,234.56", "1.234,56", "1234.56", "R$ 50" and "-12.3".
 pub fn parse_money(input: &str) -> Option<i64> {
-    let mut s: String = input
-        .replace(main_currency().symbol, "")
+    let s: String = input
+        .replace(main_currency().symbol(), "")
         .replace("R$", "")
+        .replace('\u{2212}', "-")
         .chars()
-        .filter(|c| !c.is_whitespace())
+        .filter(|c| !c.is_whitespace() && *c != '$' && *c != '\u{20ac}')
         .collect();
-    let neg = s.starts_with('-');
-    if neg {
-        s.remove(0);
-    }
-    if s.starts_with('+') {
-        s.remove(0);
-    }
-    if s.is_empty() {
-        return None;
-    }
-    let (int_part, frac_part) = if let Some(pos) = s.rfind(',') {
-        (s[..pos].replace('.', ""), s[pos + 1..].to_string())
-    } else if let Some(pos) = s.rfind('.') {
-        let after = &s[pos + 1..];
-        if after.len() == 3 {
-            // "1.500" in Brazil is one thousand five hundred
-            (s.replace('.', ""), String::new())
-        } else {
-            (s[..pos].replace('.', ""), after.to_string())
-        }
-    } else {
-        (s.clone(), String::new())
+    let (negative, s) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(&s)),
     };
-    if int_part.is_empty() && frac_part.is_empty() {
+    let (whole, cents) = split_number(s)?;
+    let only_digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    if (whole.is_empty() && cents.is_empty()) || !only_digits(&whole) || !only_digits(&cents) || cents.len() > 2 {
         return None;
     }
-    if !int_part.chars().all(|c| c.is_ascii_digit())
-        || !frac_part.chars().all(|c| c.is_ascii_digit())
-        || frac_part.len() > 2
-    {
-        return None;
-    }
-    let i: i64 = if int_part.is_empty() { 0 } else { int_part.parse().ok()? };
-    let f: i64 = match frac_part.len() {
-        0 => 0,
-        1 => frac_part.parse::<i64>().ok()? * 10,
-        _ => frac_part.parse().ok()?,
-    };
-    let v = i.checked_mul(100)?.checked_add(f)?;
-    Some(if neg { -v } else { v })
+    let whole: i64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let cents: i64 = if cents.is_empty() { 0 } else { format!("{cents:0<2}").parse().ok()? };
+    let v = whole.checked_mul(100)?.checked_add(cents)?;
+    Some(if negative { -v } else { v })
 }
 
-/// Reads a number with any number of decimals: "1.234,56", "0,00345", "0.5", "US$ 10".
+/// Reads a number with any number of decimals: "1,234.56", "0.00345", "$10".
 pub fn parse_decimal(s: &str) -> Option<f64> {
     let s: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | '-')).collect();
-    let s = match s.rsplit_once('.') {
-        _ if s.contains(',') => s.replace('.', "").replace(',', "."),
-        // "1.500" is one thousand five hundred, but "0.125" is not
-        Some((i, f)) if f.len() == 3 && i.trim_start_matches('-') != "0" => s.replace('.', ""),
-        _ => s,
-    };
-    s.parse::<f64>().ok().filter(|v| v.is_finite())
+    let (sign, s) = s.strip_prefix('-').map_or(("", s.as_str()), |r| ("-", r));
+    let (whole, decimals) = split_number(s)?;
+    if whole.is_empty() && decimals.is_empty() {
+        return None;
+    }
+    format!("{sign}0{whole}.{decimals}0").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Accepts "13/12/2026", "13/12/26", "13/12", "2026-12-13".
-pub fn parse_date(s: &str) -> Option<NaiveDate> {
-    let s = s.split_whitespace().next()?;
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return Some(d);
-    }
-    let parts: Vec<&str> = s.split(['/', '-', '.']).collect();
-    let today = Local::now().date_naive();
-    let (d, m, y): (u32, u32, i32) = match parts.as_slice() {
-        [d, m] => (d.parse().ok()?, m.parse().ok()?, today.year()),
-        [d, m, y] => {
-            let y: i32 = y.parse().ok()?;
-            (d.parse().ok()?, m.parse().ok()?, if y < 100 { 2000 + y } else { y })
+/// What comes first in a numeric date.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum DateOrder {
+    Day,
+    Month,
+    Year,
+}
+
+impl DateOrder {
+    pub fn current() -> Self {
+        match date_format().as_bytes()[1] {
+            b'm' => DateOrder::Month,
+            b'd' => DateOrder::Day,
+            _ => DateOrder::Year,
         }
+    }
+
+    /// The order of the dates of a file: a number above 12 cannot be a month.
+    pub fn of<'a>(dates: impl Iterator<Item = &'a str>) -> Self {
+        for d in dates {
+            let mut n = d.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u32>().unwrap_or(0));
+            match (n.next(), n.next()) {
+                (Some(13..=31), _) => return DateOrder::Day,
+                (Some(1..=12), Some(13..=31)) => return DateOrder::Month,
+                _ => {}
+            }
+        }
+        Self::current()
+    }
+}
+
+/// Accepts "2026-12-13" and the order of the language: "12/13/2026", "12/13/26" and "12/13".
+pub fn parse_date(s: &str) -> Option<NaiveDate> {
+    parse_date_in(s, DateOrder::current())
+}
+
+pub fn parse_date_in(s: &str, order: DateOrder) -> Option<NaiveDate> {
+    let s = s.split_whitespace().next()?;
+    let parts: Vec<&str> = s.split(['/', '-', '.']).filter(|p| !p.is_empty()).collect();
+    let n = |i: usize| parts[i].parse::<u32>().ok();
+    let full_year = |i: usize| {
+        let y = n(i)? as i32;
+        Some(if parts[i].len() <= 2 { 2000 + y } else { y })
+    };
+    let (y, m, d) = match (parts.len(), order) {
+        (3, _) if parts[0].len() == 4 => (full_year(0)?, n(1)?, n(2)?),
+        (3, DateOrder::Year) => (full_year(0)?, n(1)?, n(2)?),
+        (3, DateOrder::Month) => (full_year(2)?, n(0)?, n(1)?),
+        (3, DateOrder::Day) => (full_year(2)?, n(1)?, n(0)?),
+        (2, DateOrder::Day) => (Local::now().year(), n(1)?, n(0)?),
+        (2, _) => (Local::now().year(), n(0)?, n(1)?),
         _ => return None,
     };
     NaiveDate::from_ymd_opt(y, m, d)
 }
 
 pub fn format_date(d: NaiveDate) -> String {
-    d.format("%d/%m/%Y").to_string()
+    d.format(date_format()).to_string()
+}
+
+/// "12/31", for a date of this year in little space.
+pub fn format_day_month(d: NaiveDate) -> String {
+    let without_year = date_format().replace("%Y", "");
+    d.format(without_year.trim_matches(|c: char| matches!(c, '/' | '-' | '.'))).to_string()
+}
+
+/// "December 31", with the year when it is not the current one.
+pub fn date_in_text(d: NaiveDate) -> String {
+    let f = formats();
+    let month = &f.months_after_day.as_ref().unwrap_or(&f.months)[d.month0() as usize];
+    let pattern = if d.year() == Local::now().year() { &f.day_month } else { &f.day_month_year };
+    fill(pattern, &[("day", &d.day()), ("month", month), ("year", &d.year())])
 }
 
 pub fn add_months((y, m): YearMonth, delta: i32) -> YearMonth {
@@ -198,7 +262,7 @@ pub fn add_months_date(d: NaiveDate, delta: i32) -> NaiveDate {
 }
 
 pub fn month_label(ym: YearMonth) -> String {
-    format!("{} de {}", MONTHS[(ym.1 - 1) as usize], ym.0)
+    fill(&formats().month_year, &[("month", &month_name(ym.1)), ("year", &ym.0)])
 }
 
 /// Rounds up to a "nice" value for the axis (in cents).
@@ -244,7 +308,7 @@ pub fn parse_csv_line(line: &str, sep: char) -> Vec<String> {
 }
 
 pub fn csv_field(s: &str) -> String {
-    if s.contains([';', '"', '\n', '\r']) {
+    if s.contains([';', ',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
@@ -255,36 +319,60 @@ pub fn csv_field(s: &str) -> String {
 mod tests {
     use super::*;
 
+    use crate::i18n::with_language;
+
     #[test]
     fn money() {
-        assert_eq!(parse_money("1.234,56"), Some(123456));
-        assert_eq!(parse_money("1234,5"), Some(123450));
-        assert_eq!(parse_money("12.50"), Some(1250));
-        assert_eq!(parse_money("1.500"), Some(150000));
-        assert_eq!(parse_money("R$ 50"), Some(5000));
-        assert_eq!(parse_money("-12,30"), Some(-1230));
-        assert_eq!(parse_money("abc"), None);
-        assert_eq!(format_money(123456), "R$ 1.234,56");
-        assert_eq!(format_money(-5), "-R$ 0,05");
-        assert_eq!(format_money(100000000), "R$ 1.000.000,00");
+        for (text, cents) in [("1,234.56", Some(123456)), ("1234.5", Some(123450)), ("12,50", Some(1250)), ("1,500", Some(150000)), ("1.234,56", Some(123456)), ("R$ 50", Some(5000)), ("-12.30", Some(-1230)), ("1,234,567", Some(123456700)), ("abc", None), ("1.500", None), ("1,2,3", None), ("", None), ("-", None)] {
+            assert_eq!(parse_money(text), cents, "{text}");
+        }
+        assert_eq!(format_money(123456), "R$1,234.56");
+        assert_eq!(format_money(-5), "-R$0.05");
+        assert_eq!((money_text(-100000000), whole_money_text(123456)), ("\u{2212} R$1,000,000.00".into(), "R$1,235".into()));
+        assert_eq!([850_00, 2_500_00, -3_000_000_00].map(format_money_short), ["R$850", "R$2.5K", "-R$3M"]);
+        assert_eq!(write_amount(1200, 2, "CHF"), "CHF 12.00");
+        with_language("pt", || {
+            for (text, cents) in [("1.234,56", Some(123456)), ("1234,5", Some(123450)), ("12.50", Some(1250)), ("1.500", Some(150000)), ("1,500", None)] {
+                assert_eq!(parse_money(text), cents, "{text}");
+            }
+            assert_eq!((format_money(123456), format_plain(-123456)), ("R$ 1.234,56".into(), "-1234,56".into()));
+            assert_eq!(format_money_short(2_500_00), "R$ 2,5 mil");
+        });
+        with_language("de", || assert_eq!(format_money(-123456), "-1.234,56 R$"));
     }
 
     #[test]
     fn fraction() {
-        for (t, v) in [("1.234,56", 1234.56), ("0,00345", 0.00345), ("0.125", 0.125), ("1.500", 1500.0), ("12.5", 12.5), ("US$ 10", 10.0), ("-3", -3.0)] {
+        for (t, v) in [("1,234.56", 1234.56), ("0.00345", 0.00345), ("0,125", 0.125), ("1,500", 1500.0), ("1.500", 1.5), ("12.5", 12.5), ("US$10", 10.0), ("-3", -3.0), (".5", 0.5)] {
             assert_eq!(parse_decimal(t), Some(v), "{t}");
         }
         for bad in ["", "abc", "1,2,3", "-"] {
             assert_eq!(parse_decimal(bad), None, "{bad}");
         }
+        with_language("pt", || {
+            for (t, v) in [("1.234,56", 1234.56), ("0,00345", 0.00345), ("0.125", 0.125), ("1.500", 1500.0), ("12.5", 12.5)] {
+                assert_eq!(parse_decimal(t), Some(v), "{t}");
+            }
+        });
     }
 
     #[test]
     fn dates() {
-        assert_eq!(parse_date("13/12/2026"), NaiveDate::from_ymd_opt(2026, 12, 13));
-        assert_eq!(parse_date("13/12/26"), NaiveDate::from_ymd_opt(2026, 12, 13));
-        assert_eq!(parse_date("2026-12-13"), NaiveDate::from_ymd_opt(2026, 12, 13));
-        assert_eq!(parse_date("31/02/2026"), None);
+        let day = NaiveDate::from_ymd_opt(2026, 12, 13);
+        for (language, texts) in [("en", ["12/13/2026", "12/13/26", "2026-12-13"]), ("pt", ["13/12/2026", "13/12/26", "2026-12-13"]), ("ja", ["2026/12/13", "26/12/13", "2026-12-13"]), ("de", ["13.12.2026", "13.12.26", "2026-12-13"])] {
+            with_language(language, || {
+                assert!(texts.iter().all(|t| parse_date(t) == day), "{language}");
+                assert_eq!(format_date(day.unwrap()), texts[0]);
+            });
+        }
+        assert_eq!(parse_date("02/31/2026"), None);
+        assert_eq!(parse_date("today"), None);
+        with_language("pt", || {
+            assert_eq!((month_label((2027, 1)), format_day_month(day.unwrap())), ("Janeiro de 2027".into(), "13/12".into()));
+            assert_eq!(DateOrder::of(["01/02/2026", "02/14/2026"].into_iter()), DateOrder::Month, "the file decides");
+        });
+        assert_eq!(DateOrder::of(["01/02/2026", "14/02/2026"].into_iter()), DateOrder::Day);
+        assert_eq!(DateOrder::of(["01/02/2026"].into_iter()), DateOrder::Month, "in doubt, the language");
         assert_eq!(add_months((2026, 12), 1), (2027, 1));
         assert_eq!(add_months((2026, 1), -1), (2025, 12));
         assert_eq!(

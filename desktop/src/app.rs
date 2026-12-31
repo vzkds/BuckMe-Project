@@ -24,9 +24,10 @@ mod widgets;
 use crate::preferences::Preferences;
 use crate::update::{UpdateChecker, Status, PAGE_URL};
 use crate::exchange::{set_main_currency, main_currency, Exchange};
-use crate::vault::data_path;
-use crate::model::{AccountKind, Data, Kind, Transaction, Transfer, PALETTE};
-use crate::sync::{local_copy_path, LocalCopy};
+use crate::vault::local_copy_file;
+use crate::model::{payment_code, payment_name, without_accents, AccountKind, Data, Kind, Transaction, Transfer, PALETTE};
+use crate::sync::LocalCopy;
+use crate::{i18n, key, t, tn};
 use crate::util::*;
 use calendar::{date_field, choose_month};
 use chrono::{Datelike, Local, NaiveDate};
@@ -44,32 +45,15 @@ use theme::*;
 use transition::{animate, slide, enable_animations, Phase, Leaving, Transition};
 use widgets::*;
 
-pub const PAYMENT_METHODS: [&str; 7] = [
-    "Pix",
-    "Cartão de crédito",
-    "Cartão de débito",
-    "Dinheiro",
-    "Boleto",
-    "Transferência",
-    "Outro",
-];
-
 #[derive(PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     // Same order as `ALL`: the menu highlight and the side of the animation depend on it.
-    #[serde(rename = "Inicio")]
     Home,
-    #[serde(rename = "Painel")]
     Dashboard,
-    #[serde(rename = "Faturas")]
     Bills,
-    #[serde(rename = "Contas")]
     Accounts,
-    #[serde(rename = "Lancamentos")]
     Transactions,
-    #[serde(rename = "Categorias")]
     Categories,
-    #[serde(rename = "Cambio")]
     Exchange,
     Config,
 }
@@ -79,19 +63,19 @@ impl Tab {
     const ALL: [Tab; 7] = [Tab::Home, Tab::Dashboard, Tab::Bills, Tab::Accounts, Tab::Transactions, Tab::Categories, Tab::Exchange];
     fn title(self) -> &'static str {
         match self {
-            Tab::Home => "Início",
-            Tab::Bills => "Faturas",
-            Tab::Dashboard => "Painel",
-            Tab::Accounts => "Contas",
-            Tab::Transactions => "Lançamentos",
-            Tab::Categories => "Categorias e limites",
-            Tab::Exchange => "Câmbio",
-            Tab::Config => "Configurações",
+            Tab::Home => t!("Home"),
+            Tab::Bills => t!("Bills"),
+            Tab::Dashboard => t!("Dashboard"),
+            Tab::Accounts => t!("Accounts"),
+            Tab::Transactions => t!("Transactions"),
+            Tab::Categories => t!("Categories and limits"),
+            Tab::Exchange => t!("Exchange"),
+            Tab::Config => t!("Settings"),
         }
     }
     fn short_name(self) -> &'static str {
         if self == Tab::Categories {
-            "Categorias"
+            t!("Categories")
         } else {
             self.title()
         }
@@ -122,7 +106,7 @@ pub enum Confirm {
 struct ThemeSwap {
     middle: egui::Pos2,
     dark: bool,
-    home: f64,
+    start: f64,
     /// Picture of the screen in the old theme, delivered by egui after drawing.
     arrived: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     shot: Option<egui::TextureHandle>,
@@ -139,7 +123,7 @@ impl ThemeSwap {
             *local_copy.lock().unwrap() = Some(img);
             c.request_repaint();
         });
-        ThemeSwap { middle, dark, home: ctx.input(|i| i.time), arrived, shot: None }
+        ThemeSwap { middle, dark, start: ctx.input(|i| i.time), arrived, shot: None }
     }
 }
 
@@ -205,45 +189,73 @@ pub fn color32(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
-/// Reads the local copy; the first time, the data file of old versions
-/// (which stays as it is, as a backup).
-fn load(legacy: &Path, local_copy: &Path) -> (LocalCopy, Option<String>) {
-    let backup = local_copy.with_extension("backup.json");
+/// Reads the local copy, or the backup of it when it cannot be read.
+fn load(file: &Path) -> (LocalCopy, Option<String>) {
+    let backup = file.with_extension("backup.json");
     let mut notice = None;
-    if local_copy.exists() {
-        match LocalCopy::read(local_copy) {
+    if file.exists() {
+        match LocalCopy::read(file) {
             Ok(c) => {
-                let _ = std::fs::copy(local_copy, &backup);
+                let _ = std::fs::copy(file, &backup);
                 return (c, None);
             }
             Err(e) => {
-                let broken = local_copy.with_extension(format!("corrupted-{}.json", Local::now().format("%Y%m%d-%H%M%S")));
-                let _ = std::fs::rename(local_copy, &broken);
-                notice = Some(format!("Não consegui ler os dados deste PC ({e}). O arquivo foi guardado em {}", broken.display()));
+                let broken = file.with_extension(format!("corrupted-{}.json", Local::now().format("%Y%m%d-%H%M%S")));
+                let _ = std::fs::rename(file, &broken);
+                notice = Some(t!("Could not read the data of this PC ({error}). The file was kept in {path}", error = e, path = broken.display()));
                 if let Ok(c) = LocalCopy::read(&backup) {
                     return (c, notice);
                 }
             }
         }
     }
-    if legacy.exists() {
-        match Data::load(legacy) {
-            Ok(d) => return (LocalCopy::new_version(d), notice),
-            Err(e) => notice = Some(format!("Não consegui ler {} ({e}). Ele não foi alterado.", legacy.display())),
-        }
-    }
-    (LocalCopy::new_version(Data::with_defaults()), notice)
+    let mut data = Data::with_defaults();
+    data.currency = i18n::currency_of(&system_language()).into();
+    (LocalCopy::new(data), notice)
+}
+
+/// The language of Windows, such as "pt-BR". BUCKME_LANGUAGE tries another one.
+pub(super) fn system_language() -> String {
+    let default = || if cfg!(test) { None } else { sys_locale::get_locale() };
+    std::env::var("BUCKME_LANGUAGE").ok().or_else(default).unwrap_or_else(|| "en-US".into())
+}
+
+/// Column names of our own file. In an imported one they may be in any language.
+const CSV_COLUMNS: [&str; 8] = [key!("Date"), key!("Description"), key!("Type"), key!("Category"), key!("Account"), key!("Payment"), key!("Amount"), key!("Notes")];
+
+/// Pieces of the column names banks use, by the name of our column.
+#[rustfmt::skip]
+const BANK_COLUMNS: [(&str, &[&str]); 8] = [
+    ("Date", &["date", "data", "fecha", "datum", "tarih", "дата"]),
+    ("Amount", &["amount", "value", "valor", "importe", "monto", "montant", "betrag", "importo", "tutar", "сумма", "сума", "金額", "金额", "quantia"]),
+    ("Description", &["descri", "title", "hist", "merchant", "payee", "concepto", "libelle", "verwendungszweck", "aciklama", "описание", "опис", "摘要", "内容", "lancamento", "estabelecimento", "detalhe"]),
+    ("Type", &["type", "tipo", "typ", "tur", "тип", "種類", "类型"]),
+    ("Category", &["categor", "kategori", "категор", "カテゴリ", "类别"]),
+    ("Payment", &["payment", "pagamento", "pago", "paiement", "zahlung", "odeme", "оплат"]),
+    ("Account", &["account", "conta", "cuenta", "compte", "konto", "conto", "hesap", "счет", "рахунок", "口座", "账户"]),
+    ("Notes", &["note", "observ", "nota", "notiz", "замет", "примеч", "メモ", "备注"]),
+];
+
+/// Where a column is: first the exact name, in any language, then what banks call it.
+fn csv_column(header: &[String], name: &str) -> Option<usize> {
+    let pieces = BANK_COLUMNS.iter().find(|c| c.0 == name).map_or(&[][..], |c| c.1);
+    let known = |h: &String| CSV_COLUMNS.iter().any(|c| i18n::is_translation(h, c));
+    (header.iter().position(|h| i18n::is_translation(h, name)))
+        .or_else(|| header.iter().position(|h| !known(h) && pieces.iter().any(|p| h.contains(p))))
 }
 
 impl FinApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
         let dark_theme = cc.egui_ctx.system_theme() == Some(egui::Theme::Dark);
-        let legacy = data_path();
-        let local_copy_file = local_copy_path(&legacy);
-        let (local_copy, notice) = load(&legacy, &local_copy_file);
+        let (local_copy_file, adopted) = local_copy_file();
+        i18n::set_language(&Preferences::read(&local_copy_file).language, &system_language());
+        let (local_copy, mut notice) = load(&local_copy_file);
+        if let Err(e) = adopted {
+            notice = Some(t!("Could not bring the data of the previous version: {error}", error = e));
+        }
         let status = notice.map(|a| (a, true, Instant::now()));
-        let cloud = Cloud::new_version(&local_copy, cc.egui_ctx.clone());
+        let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
         let mut app = Self::build(&cc.egui_ctx, local_copy, local_copy_file, cloud, dark_theme);
         app.status = status;
         // First run: asks right away where to keep the data.
@@ -293,9 +305,9 @@ impl FinApp {
             sel_account,
             ledger_page: 0,
             all_accounts: false,
-            statement_sorting: Sorting::new_version("Data", true),
-            tx_sorting: Sorting::new_version("Data", true),
-            cat_sorting: Sorting::new_version("", false),
+            statement_sorting: Sorting::new("Date", true),
+            tx_sorting: Sorting::new("Date", true),
+            cat_sorting: Sorting::new("", false),
             cat_tab: 0,
             cat_search: String::new(),
             cat_page: 0,
@@ -313,7 +325,7 @@ impl FinApp {
 
     fn save(&mut self) {
         if let Err(e) = self.cloud.local_copy(&self.data).save(&self.local_copy_file) {
-            self.set_status(format!("Erro ao salvar neste PC: {e}"), true);
+            self.set_status(t!("Could not save on this PC: {error}", error = e), true);
         }
         self.dirty = false;
         self.cloud.changed(&self.data);
@@ -414,7 +426,7 @@ impl FinApp {
         // The BuckMe logo opens and closes the menu.
         let area = Rect::from_min_max(pos2(r.left() + X - 3.0, y0 - 23.0), pos2(r.right() - X + 3.0, y0 + 23.0));
         let resp = ui.interact(area, ui.scope_id().with("logo"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        let name = if self.menu.open { "Fechar menu" } else { "Abrir menu" };
+        let name = if self.menu.open { t!("Close menu") } else { t!("Open menu") };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         if resp.hovered() {
             ui.painter().rect_filled(area, egui::CornerRadius::same(12), p.tint);
@@ -470,7 +482,7 @@ impl FinApp {
         if let Status::New(version) = self.updates.status() {
             self.update_button(ui, menu, pos2(r.left() + X, y_settings - SIDE - 6.0), r.width() - 2.0 * X, &version);
         }
-        let (icon, name) = if self.dark { (Icon::Sun, "Tema claro") } else { (Icon::Moon, "Tema escuro") };
+        let (icon, name) = if self.dark { (Icon::Sun, t!("Light theme")) } else { (Icon::Moon, t!("Dark theme")) };
         if item(ui, Tab::ALL.len() + 1, y_theme, icon, false, name) {
             let ctx = ui.ctx().clone();
             let middle = pos2(r.left() + X + SIDE / 2.0, y_theme + SIDE / 2.0);
@@ -483,14 +495,14 @@ impl FinApp {
     fn update_button(&self, ui: &mut Ui, menu: Menu, corner: egui::Pos2, width: f32, version: &str) {
         let rect = Rect::from_min_size(corner, vec2(width, 40.0));
         let resp = ui.interact(rect, ui.scope_id().with("update"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Atualização disponível"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Update available")));
         let mouse = ui.ctx().animate_bool_with_time(resp.id.with("mouse"), resp.hovered(), 0.1);
         let (a, b) = (Color32::from_rgb(0x5b, 0x2b, 0xc4), Color32::from_rgb(0xb0, 0x2f, 0xd0));
         ui.painter().rect_filled(rect, egui::CornerRadius::same(10), a.lerp_to_gamma(b, 0.45 + 0.55 * mouse));
         paint_icon(ui, Icon::Download, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(18.0)), Color32::WHITE);
         let (alpha, missing) = menu.name(Tab::ALL.len());
         if alpha > 0.0 {
-            let g = galley(ui, "Atualizar", 14.0, 650.0, Color32::PLACEHOLDER);
+            let g = galley(ui, t!("Update"), 14.0, 650.0, Color32::PLACEHOLDER);
             let pos = pos2(rect.left() + 42.0 - 14.0 * missing, rect.center().y - g.size().y / 2.0);
             ui.painter().galley(pos, g, Color32::WHITE.gamma_multiply(alpha));
         }
@@ -500,7 +512,7 @@ impl FinApp {
         // beside the button, so it does not cover Settings
         let mut tip = egui::Tooltip::for_enabled(&resp);
         tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
-        tip.show(|ui| ui.label(format!("Atualização disponível: versão {version}. Clique para ver no GitHub.")));
+        tip.show(|ui| ui.label(t!("Version {version} is available. Click to see it on GitHub.", version = version)));
     }
 
     /// Starts the theme change. Repeated clicks are ignored: the screen would be captured
@@ -522,18 +534,18 @@ impl FinApp {
             let ready = t.arrived.lock().unwrap().take();
             if let Some(img) = ready {
                 t.shot = Some(ctx.load_texture("old-theme", img, egui::TextureOptions::LINEAR));
-            } else if now - t.home < 0.4 {
+            } else if now - t.start < 0.4 {
                 ctx.request_repaint();
                 self.theme_swap = Some(t);
                 return;
             }
             // If the picture never comes, changes at once, without animation.
-            t.home = now;
+            t.start = now;
             self.theme_free_at = now + THEME_DURATION + 0.25;
             self.set_dark(ctx, t.dark);
         }
         let Some(shot) = &t.shot else { return };
-        let k = ((now - t.home) / THEME_DURATION) as f32;
+        let k = ((now - t.start) / THEME_DURATION) as f32;
         if k >= 1.0 {
             return;
         }
@@ -603,7 +615,7 @@ impl FinApp {
         let mut right = child(ui, rect, Layout::right_to_left(Align::Center));
         right.spacing_mut().item_spacing.x = 16.0;
         if self.tab == Tab::Categories
-            && ActionButton::new(Btn::Primary, "Nova categoria").icon(Icon::Plus).show(&mut right).clicked()
+            && ActionButton::new(Btn::Primary, t!("New category")).icon(Icon::Plus).show(&mut right).clicked()
         {
             let kind = if self.cat_tab == 2 { Kind::Income } else { Kind::Expense };
             let f = CatForm::new(&self.data, None, kind);
@@ -615,14 +627,14 @@ impl FinApp {
             return;
         }
         if self.tab == Tab::Config {
-            if let Some(tab) = segment(&mut right, &["Geral", "Mascote", "Dados"], self.config_tab, SegStyle::Brand, None, false) {
+            if let Some(tab) = segment(&mut right, &[t!("General"), t!("Mascot"), t!("Data")], self.config_tab, SegStyle::Brand, None, false) {
                 self.switch_settings_tab(tab);
             }
             return;
         }
         // Exchange is about today too: this is where the app currency is chosen.
         if self.tab == Tab::Exchange {
-            let text = format!("Moeda principal: {}", main_currency().name);
+            let text = t!("Main currency: {currency}", currency = main_currency().name());
             if ActionButton::new(Btn::Default, &text).icon(Icon::SlidersHorizontal).show(&mut right).clicked() {
                 self.open(Dialog::Currency(main_currency().code));
             }
@@ -633,11 +645,11 @@ impl FinApp {
         right.painter().rect(mr, egui::CornerRadius::same(8), p.card, egui::Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
         let mut m = child(&mut right, mr.shrink2(vec2(3.0, 0.0)), Layout::left_to_right(Align::Center));
         m.spacing_mut().item_spacing.x = 8.0;
-        if icon_button(&mut m, Icon::ChevronLeft, "Mês anterior", false).clicked() {
+        if icon_button(&mut m, Icon::ChevronLeft, t!("Previous month"), false).clicked() {
             self.go_to_month(add_months(self.month, -1));
         }
         let (tr, month) = m.allocate_exact_size(vec2(156.0, 30.0), Sense::click());
-        month.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Escolher o mês"));
+        month.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Pick the month")));
         if month.hovered() {
             m.painter().rect_filled(tr, egui::CornerRadius::same(7), p.soft);
         }
@@ -648,18 +660,18 @@ impl FinApp {
             let f = self.data.bills_in(ym);
             match (f.installments, f.open_count) {
                 (0, _) => None,
-                (_, 0) => Some((p.good, "Contas pagas".to_string())),
-                _ => Some((p.brand, format!("Falta pagar {}", money_text(f.missing())))),
+                (_, 0) => Some((p.good, t!("Bills paid").to_string())),
+                _ => Some((p.brand, t!("{amount} to pay", amount = money_text(f.missing())))),
             }
         });
         if let Some(ym) = chosen {
             self.go_to_month(ym);
             self.focus_month = true;
         }
-        if icon_button(&mut m, Icon::ChevronRight, "Próximo mês", false).clicked() {
+        if icon_button(&mut m, Icon::ChevronRight, t!("Next month"), false).clicked() {
             self.go_to_month(add_months(self.month, 1));
         }
-        if self.month != Self::current_month() && ActionButton::new(Btn::Default, "Mês atual").show(&mut right).clicked() {
+        if self.month != Self::current_month() && ActionButton::new(Btn::Default, t!("Current month")).show(&mut right).clicked() {
             self.go_to_month(Self::current_month());
         }
     }
@@ -713,12 +725,12 @@ impl FinApp {
         let amount = match parse_money(&f.amount) {
             Some(v) if v != 0 => v.abs(),
             _ => {
-                f.error = Some("Informe um valor maior que zero, como 120,50.".into());
+                f.error = Some(t!("Type an amount above zero, such as {amount}.", amount = format_plain(120_50)));
                 return false;
             }
         };
         let Some(date) = parse_date(&f.date) else {
-            f.error = Some("Use uma data válida em dd/mm/aaaa.".into());
+            f.error = Some(t!("Use a valid date, such as {date}.", date = calendar::date_example()));
             return false;
         };
         let description = if f.description.trim().is_empty() {
@@ -740,16 +752,16 @@ impl FinApp {
                 t.notes = notes;
                 t.account_id = f.account;
                 t.fix_bill(today);
-                self.set_status("Lançamento atualizado.", false);
+                self.set_status(t!("Transaction updated."), false);
             } else {
-                self.set_status("Esse lançamento foi excluído em outro aparelho.", true);
+                self.set_status(t!("This transaction was deleted on another device."), true);
             }
         } else {
             let n = f.times.clamp(1, 120);
             let expense = f.kind == Kind::Expense;
             let to_pay = f.to_pay && expense;
             let cash = self.data.account(f.account).map(|a| a.kind) == Some(AccountKind::Cash);
-            let payment = if f.payment.is_empty() && cash && !to_pay { "Dinheiro".into() } else { f.payment.clone() };
+            let payment = if f.payment.is_empty() && cash && !to_pay { "cash".into() } else { f.payment.clone() };
             for i in 0..n {
                 let id = self.data.new_id();
                 let mut t = Transaction {
@@ -773,14 +785,15 @@ impl FinApp {
                 self.data.transactions.push(t);
             }
             let ym = (date.year(), date.month());
-            let name = if to_pay { "Conta a pagar" } else { f.kind.label() };
             let mut msg = match (n, expense) {
-                (1, _) => format!("{name} de {} adicionada", format_money(amount)),
-                (_, true) => format!("{description}: {n} parcelas de {} adicionadas", format_money(amount)),
-                (_, false) => format!("Receita de {} adicionada em {n} meses", format_money(amount)),
+                (1, _) if to_pay => t!("Bill of {amount} added", amount = format_money(amount)),
+                (1, true) => t!("Expense of {amount} added", amount = format_money(amount)),
+                (1, false) => t!("Income of {amount} added", amount = format_money(amount)),
+                (_, true) => t!("{name}: {n} installments of {amount} added", name = description, n = n, amount = format_money(amount)),
+                (_, false) => t!("Income of {amount} added to {n} months", amount = format_money(amount), n = n),
             };
             if n == 1 && ym != self.month {
-                msg.push_str(&format!(" em {}", month_label(ym)));
+                msg.push_str(&format!(" · {}", month_label(ym)));
             }
             self.set_status(msg, false);
         }
@@ -790,11 +803,11 @@ impl FinApp {
 
     fn submit_payment(&mut self, f: &mut PayForm) -> bool {
         let Some(data) = parse_date(&f.date) else {
-            f.error = Some("Use uma data válida em dd/mm/aaaa.".into());
+            f.error = Some(t!("Use a valid date, such as {date}.", date = calendar::date_example()));
             return false;
         };
         if data > Local::now().date_naive() {
-            f.error = Some("O pagamento não pode ser em um dia futuro.".into());
+            f.error = Some(t!("The payment cannot be on a future day.").into());
             return false;
         }
         let mut total = 0;
@@ -804,7 +817,7 @@ impl FinApp {
             total += t.amount_cents;
         }
         let account = self.data.account_name(f.account);
-        self.set_status(format!("{} pago com {account}.", format_money(total)), false);
+        self.set_status(t!("{amount} paid from {account}.", amount = format_money(total), account = account), false);
         self.dirty = true;
         true
     }
@@ -812,12 +825,12 @@ impl FinApp {
     fn create_account(&mut self, f: &mut AcctForm) -> bool {
         let name = f.name.trim().to_string();
         if name.is_empty() || self.data.find_account(&name).is_some() {
-            f.error = Some("Escolha um nome novo para a conta.".into());
+            f.error = Some(t!("Choose a new name for the account.").into());
             return false;
         }
         let initial = if f.initial.trim().is_empty() { Some(0) } else { parse_money(&f.initial) };
         let Some(initial) = initial else {
-            f.error = Some("Confira o saldo inicial. Exemplo válido: 1.234,56".into());
+            f.error = Some(t!("Check the amount. A valid example: {amount}", amount = format_plain(1234_56)));
             return false;
         };
         let color = PALETTE[(self.data.accounts.len() * 5 + 5) % PALETTE.len()];
@@ -830,38 +843,38 @@ impl FinApp {
                 from: if initial < 0 { Some(id) } else { None },
                 to: if initial > 0 { Some(id) } else { None },
                 amount_cents: initial.abs(),
-                description: "Saldo inicial".into(),
+                description: t!("Opening balance").into(),
             });
         }
         self.open_statement(Some(id));
-        self.set_status(format!("Conta \"{name}\" criada."), false);
+        self.set_status(t!("Account “{name}” created.", name = name), false);
         self.dirty = true;
         true
     }
 
     fn submit_mov(&mut self, f: &mut MovForm) -> bool {
         let Some(date) = parse_date(&f.date) else {
-            f.error = Some("Use uma data válida em dd/mm/aaaa.".into());
+            f.error = Some(t!("Use a valid date, such as {date}.", date = calendar::date_example()));
             return false;
         };
         let Some(acc) = f.account.filter(|id| self.data.account(Some(*id)).is_some()) else {
-            f.error = Some("Escolha uma conta.".into());
+            f.error = Some(t!("Choose an account.").into());
             return false;
         };
         let value = parse_money(&f.amount);
         let positive = value.filter(|v| *v != 0).map(|v| v.abs());
         let desc = f.description.trim().to_string();
         let acc_name = self.data.account_name(Some(acc));
-        let bad_value = "Confira o valor. Exemplo válido: 1.234,56".to_string();
+        let bad_value = t!("Check the amount. A valid example: {amount}", amount = format_plain(1234_56));
 
         match f.mode {
             MovMode::Transfer => {
                 let Some(to) = f.to_account.filter(|id| self.data.account(Some(*id)).is_some()) else {
-                    f.error = Some("Escolha a conta de destino.".into());
+                    f.error = Some(t!("Choose the account it goes to.").into());
                     return false;
                 };
                 if to == acc {
-                    f.error = Some("Escolha duas contas diferentes.".into());
+                    f.error = Some(t!("Choose two different accounts.").into());
                     return false;
                 }
                 let Some(amount) = positive else {
@@ -875,10 +888,10 @@ impl FinApp {
                     from: Some(acc),
                     to: Some(to),
                     amount_cents: amount,
-                    description: if desc.is_empty() { "Transferência".into() } else { desc },
+                    description: desc,
                 });
                 let to_name = self.data.account_name(Some(to));
-                self.set_status(format!("{} passou de {} para {}.", format_money(amount), acc_name, to_name), false);
+                self.set_status(t!("{amount} moved from {from} to {to}.", amount = format_money(amount), from = acc_name, to = to_name), false);
             }
             MovMode::Adjust => {
                 let Some(target) = value else {
@@ -887,7 +900,7 @@ impl FinApp {
                 };
                 let diff = target - self.data.account_balance(acc, date);
                 if diff == 0 {
-                    self.set_status(format!("O saldo de {acc_name} já está certo."), false);
+                    self.set_status(t!("The balance of {account} is already right.", account = acc_name), false);
                     return true;
                 }
                 let id = self.data.new_id();
@@ -897,10 +910,10 @@ impl FinApp {
                     from: if diff < 0 { Some(acc) } else { None },
                     to: if diff > 0 { Some(acc) } else { None },
                     amount_cents: diff.abs(),
-                    description: "Ajuste de saldo".into(),
+                    description: String::new(),
                 });
                 self.set_status(
-                    format!("Saldo de {} corrigido para {} (ajuste de {}).", acc_name, format_money(target), money_text(diff)),
+                    t!("Balance of {account} fixed to {amount} (adjusted by {change}).", account = acc_name, amount = format_money(target), change = money_text(diff)),
                     false,
                 );
             }
@@ -913,12 +926,14 @@ impl FinApp {
     // ------------------------------------------------------------------ CSV
 
     fn export_csv(&mut self) {
-        let name = format!("lancamentos-{}.csv", Local::now().format("%Y-%m-%d"));
+        let name = format!("transactions-{}.csv", Local::now().format("%Y-%m-%d"));
         let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name(&name).save_file() else {
             return;
         };
-        // BOM + semicolon: Excel in Portuguese opens it directly, accents included
-        let mut out = String::from("\u{feff}Data;Descrição;Tipo;Categoria;Conta;Pagamento;Valor;Observação\r\n");
+        // Excel opens it directly: the BOM keeps the accents, and where the comma is the
+        // decimal mark it separates the columns with semicolons
+        let sep = if i18n::formats().decimal == ',' { ";" } else { "," };
+        let mut out = format!("\u{feff}{}\r\n", CSV_COLUMNS.map(|c| csv_field(i18n::tr(c))).join(sep));
         let mut txs: Vec<&Transaction> = self.data.transactions.iter().collect();
         txs.sort_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id)));
         for t in &txs {
@@ -928,16 +943,16 @@ impl FinApp {
                 t.kind.label().to_string(),
                 csv_field(&self.data.category_name(t.category_id)),
                 csv_field(&self.data.account_name(t.account_id)),
-                csv_field(&t.payment),
+                csv_field(payment_name(&t.payment)),
                 format_plain(t.signed()),
                 csv_field(&t.notes),
             ];
-            out.push_str(&cols.join(";"));
+            out.push_str(&cols.join(sep));
             out.push_str("\r\n");
         }
         match std::fs::write(&path, out) {
-            Ok(()) => self.set_status(format!("{} lançamentos exportados para {}", txs.len(), path.display()), false),
-            Err(e) => self.set_status(format!("Erro ao exportar: {e}"), true),
+            Ok(()) => self.set_status(tn!(txs.len(), "{n} transaction exported to {path}", "{n} transactions exported to {path}", path = path.display()), false),
+            Err(e) => self.set_status(t!("Could not export: {error}", error = e), true),
         }
     }
 
@@ -947,7 +962,7 @@ impl FinApp {
         };
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
-            Err(e) => return self.set_status(format!("Erro ao ler o arquivo: {e}"), true),
+            Err(e) => return self.set_status(t!("Could not open the file: {error}", error = e), true),
         };
         // Many banks export Latin-1 instead of UTF-8
         let text = match String::from_utf8(bytes) {
@@ -957,7 +972,7 @@ impl FinApp {
         let text = text.trim_start_matches('\u{feff}');
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         let Some(first) = lines.first() else {
-            return self.set_status("O arquivo está vazio.", true);
+            return self.set_status(t!("The file is empty."), true);
         };
         let sep = if first.contains(';') {
             ';'
@@ -966,28 +981,20 @@ impl FinApp {
         } else {
             ','
         };
-        let header: Vec<String> = parse_csv_line(first, sep).iter().map(|h| h.trim().to_lowercase()).collect();
-        let find = |keys: &[&str]| header.iter().position(|h| keys.iter().any(|k| h.contains(k)));
-        let col_date = find(&["data", "date"]);
-        let col_val = find(&["valor", "amount", "value", "quantia"]);
-        let has_header = col_date.is_some() && col_val.is_some();
-        let (cd, cv) = if has_header { (col_date.unwrap(), col_val.unwrap()) } else { (0, 2) };
-        let description_col = if has_header {
-            find(&["descri", "title", "hist", "lançamento", "lancamento", "estabelecimento", "detalhe"])
-        } else {
-            Some(1)
-        };
-        let kind_col = if has_header { find(&["tipo", "type"]) } else { None };
-        let category_col = if has_header { find(&["categoria", "category"]) } else { None };
-        let cpag = if has_header { find(&["pagamento", "payment"]) } else { None };
-        let account_col = if has_header { find(&["conta", "account"]) } else { None };
-        let cobs = if has_header { find(&["observ", "notes", "nota"]) } else { None };
+        let header: Vec<String> = parse_csv_line(first, sep).iter().map(|h| without_accents(h.trim())).collect();
+        let (date_col, amount_col) = (csv_column(&header, "Date"), csv_column(&header, "Amount"));
+        let has_header = date_col.is_some() && amount_col.is_some();
+        let (date_col, amount_col) = if has_header { (date_col, amount_col) } else { (Some(0), Some(2)) };
+        let description_col = if has_header { csv_column(&header, "Description") } else { Some(1) };
+        let [kind_col, category_col, payment_col, account_col, notes_col] =
+            ["Type", "Category", "Payment", "Account", "Notes"].map(|c| if has_header { csv_column(&header, c) } else { None });
+        let rows: Vec<Vec<String>> = lines.iter().skip(has_header as usize).map(|l| parse_csv_line(l, sep)).collect();
+        let order = DateOrder::of(rows.iter().filter_map(|r| r.get(date_col?)).map(|s| s.trim()));
 
         let (mut added, mut dup, mut bad) = (0, 0, 0);
-        for line in lines.iter().skip(if has_header { 1 } else { 0 }) {
-            let cols = parse_csv_line(line, sep);
+        for cols in rows {
             let get = |i: Option<usize>| i.and_then(|i| cols.get(i)).map(|s| s.trim().to_string()).unwrap_or_default();
-            let (Some(date), Some(value)) = (parse_date(&get(Some(cd))), parse_money(&get(Some(cv)))) else {
+            let (Some(date), Some(value)) = (parse_date_in(&get(date_col), order), parse_money(&get(amount_col))) else {
                 bad += 1;
                 continue;
             };
@@ -995,9 +1002,9 @@ impl FinApp {
                 bad += 1;
                 continue;
             }
-            let kind_text = get(kind_col).to_lowercase();
+            let kind_text = without_accents(&get(kind_col));
             let kind = if !kind_text.is_empty() {
-                if kind_text.contains("rec") || kind_text.contains("créd") || kind_text.contains("cred") || kind_text.contains("entrada") || kind_text.contains("income") {
+                if i18n::is_translation(&kind_text, "Income") || ["cred", "income", "entrada", "receita", "deposit"].iter().any(|w| kind_text.contains(w)) {
                     Kind::Income
                 } else {
                     Kind::Expense
@@ -1010,7 +1017,7 @@ impl FinApp {
             let amount = value.abs();
             let mut description = get(description_col);
             if description.is_empty() {
-                description = "(sem descrição)".into();
+                description = t!("(no description)").into();
             }
             let duplicate = self.data.transactions.iter().any(|t| {
                 t.date == date && t.amount_cents == amount && t.kind == kind && t.description.eq_ignore_ascii_case(&description)
@@ -1020,7 +1027,7 @@ impl FinApp {
                 continue;
             }
             let cat_name = get(category_col);
-            let category = if cat_name.is_empty() || cat_name == "Sem categoria" {
+            let category = if cat_name.is_empty() || i18n::is_translation(&cat_name, "No category") {
                 self.data.guess_category(&description, kind)
             } else {
                 match self.data.find_category(&cat_name, kind) {
@@ -1031,18 +1038,18 @@ impl FinApp {
                     }
                 }
             };
-            let payment = get(cpag);
+            let payment = payment_code(&get(payment_col));
             let account_text = get(account_col);
-            let account = if !account_text.is_empty() && account_text != "Sem conta" {
+            let account = if !account_text.is_empty() && !i18n::is_translation(&account_text, "No account") {
                 match self.data.find_account(&account_text) {
                     Some(id) => Some(id),
                     None => {
-                        let k = if account_text.to_lowercase().contains("dinheiro") { AccountKind::Cash } else { AccountKind::Bank };
+                        let k = if i18n::is_translation(&account_text, "Cash") { AccountKind::Cash } else { AccountKind::Bank };
                         let color = self.data.next_color();
                         Some(self.data.add_account(&account_text, k, color))
                     }
                 }
-            } else if payment == "Dinheiro" {
+            } else if payment == "cash" {
                 self.data.cash_account()
             } else {
                 // imported statement without an account column: goes to the filtered account, or the bank one
@@ -1057,7 +1064,7 @@ impl FinApp {
                 kind,
                 category_id: category,
                 payment,
-                notes: get(cobs),
+                notes: get(notes_col),
                 account_id: account,
                 is_bill: false,
                 paid_on: None,
@@ -1066,12 +1073,12 @@ impl FinApp {
             added += 1;
         }
         self.dirty = true;
-        let mut msg = format!("{added} lançamentos importados");
+        let mut msg = tn!(added, "{n} transaction imported", "{n} transactions imported");
         if dup > 0 {
-            msg.push_str(&format!(", {dup} repetidos ignorados"));
+            msg.push_str(&format!(", {}", tn!(dup, "{n} repeated one skipped", "{n} repeated ones skipped")));
         }
         if bad > 0 {
-            msg.push_str(&format!(", {bad} linhas não reconhecidas"));
+            msg.push_str(&format!(", {}", tn!(bad, "{n} line not understood", "{n} lines not understood")));
         }
         self.set_status(msg, added == 0);
     }
@@ -1155,7 +1162,7 @@ impl eframe::App for FinApp {
                         Tab::Bills => self.bills(ui),
                         Tab::Dashboard => self.dashboard(ui),
                         Tab::Accounts => self.accounts(ui),
-                        Tab::Transactions => self.tx_count(ui),
+                        Tab::Transactions => self.transactions_page(ui),
                         Tab::Categories => self.categories_page(ui),
                         Tab::Exchange => self.exchange_page(ui),
                         Tab::Config => self.settings_page(ui),
@@ -1198,7 +1205,7 @@ fn window_controls(ui: &mut Ui, rect: Rect) {
     let p = pal(ui);
     let ctx = ui.ctx().clone();
     let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-    let tips = ["Minimizar", if max { "Restaurar" } else { "Maximizar" }, "Fechar"];
+    let tips = [t!("Minimize"), if max { t!("Restore") } else { t!("Maximize") }, t!("Close")];
     for (i, tip) in tips.into_iter().enumerate() {
         let r = Rect::from_min_size(pos2(rect.left() + (WIN_BTN + 4.0) * i as f32, rect.center().y - WIN_BTN / 2.0), Vec2::splat(WIN_BTN));
         let resp = ui
@@ -1304,7 +1311,7 @@ mod shots {
     #[test]
     fn shoot_screens() {
         let Some(folder) = std::env::var_os("BUCKME_SCREENSHOTS").map(PathBuf::from) else { return };
-        assert!(std::env::var_os("BUCKME_DATA").is_some(), "aponte BUCKME_DATA para dados de exemplo");
+        assert!(std::env::var_os("BUCKME_DATA").is_some(), "point BUCKME_DATA to sample data");
         for (size, w, h) in [("big", 1280.0, 840.0), ("small", 960.0, 640.0)] {
             let mut j = egui_kittest::Harness::builder()
                 .with_size(vec2(w, h))
@@ -1339,7 +1346,7 @@ mod shots {
             let shot = |j: &mut egui_kittest::Harness<FinApp>, name: &str| {
                 j.render().unwrap().save(folder.join(format!("mov-{size}-{name}.png"))).unwrap();
             };
-            assert!(!j.state().menu.open, "o menu começa encolhido");
+            assert!(!j.state().menu.open, "the menu starts closed");
             shot(&mut j, "home");
             j.state_mut().menu.open = true;
             j.run_steps(25);
@@ -1360,7 +1367,7 @@ mod shots {
                     }
                 }
             }
-            assert!(seen_ids > 7, "a troca de tema não animou: {seen_ids}");
+            assert!(seen_ids > 7, "the theme change did not animate: {seen_ids}");
             assert!(j.state().dark && j.state().theme_swap.is_none());
         }
     }
@@ -1380,7 +1387,7 @@ mod shots {
             ("back", |a| a.go(Tab::Home)),
             ("dashboard", |a| a.go(Tab::Dashboard)),
             ("month", |a| a.go_to_month(add_months(a.month, -1))),
-            ("categorias", |a| a.go(Tab::Categories)),
+            ("categories", |a| a.go(Tab::Categories)),
             ("open", |a| a.new_entry(Kind::Expense, None)),
             ("close", |a| a.dialog = None),
         ];
@@ -1395,7 +1402,7 @@ mod shots {
                         save.spawn(move || img.save(path).unwrap());
                     }
                 }
-                assert!(!j.state().transition.moving(), "a transição não terminou: {name}");
+                assert!(!j.state().transition.moving(), "the transition did not end: {name}");
             }
         });
     }
@@ -1411,14 +1418,14 @@ mod shots {
                 j.state_mut().set_dark(&ctx, dark);
                 j.state_mut().go(Tab::Bills);
                 j.run_steps(20);
-                j.get_by_label("Escolher o mês").click();
+                j.get_by_label("Pick the month").click();
                 j.run_steps(12);
                 j.render().unwrap().save(folder.join(format!("cal-{size}-{theme}-month.png"))).unwrap();
-                j.get_by_label("Escolher o mês").click();
+                j.get_by_label("Pick the month").click();
                 j.run_steps(12);
                 j.state_mut().new_bill();
                 j.run_steps(12);
-                j.get_by_label("Abrir calendário").click();
+                j.get_by_label("Open the calendar").click();
                 j.run_steps(12);
                 j.render().unwrap().save(folder.join(format!("cal-{size}-{theme}-day.png"))).unwrap();
                 j.state_mut().dialog = None;
@@ -1437,7 +1444,7 @@ mod shots {
             j.state_mut().set_dark(&ctx, size == "big");
             let month = FinApp::current_month();
             j.state_mut().go(Tab::Dashboard);
-            let groceries = j.state().data.find_category("Mercado", Kind::Expense);
+            let groceries = j.state().data.find_category("Groceries", Kind::Expense);
             type Action = Box<dyn Fn(&mut FinApp)>;
             let scenes: [(&str, Action); 9] = [
                 ("charts", Box::new(|a| a.dashboard_tab = 1)),
@@ -1448,7 +1455,7 @@ mod shots {
                     a.month = month;
                     a.open_limits();
                 })),
-                ("categoria", Box::new(move |a| a.dialog = Some(Dialog::Category(CatForm::new(&a.data, groceries, Kind::Expense))))),
+                ("category", Box::new(move |a| a.dialog = Some(Dialog::Category(CatForm::new(&a.data, groceries, Kind::Expense))))),
                 ("many", Box::new(move |a| {
                     a.dialog = None;
                     a.data.categories.iter_mut().filter(|c| c.budget_cents == 0).for_each(|c| c.budget_cents = 123456_00);
@@ -1477,7 +1484,7 @@ mod shots {
                 j.state_mut().set_dark(&ctx, dark);
                 j.state_mut().go(Tab::Home);
                 j.run_steps(20);
-                for (i, button) in ["Despesa", "Receita", ""].into_iter().enumerate() {
+                for (i, button) in ["Expense", "Income", ""].into_iter().enumerate() {
                     if i == 2 {
                         j.state_mut().new_bill();
                     } else {
@@ -1487,7 +1494,7 @@ mod shots {
                     assert!(matches!(&j.state().dialog, Some(Dialog::Tx(f)) if f.to_pay == (i == 2) && (f.kind == Kind::Income) == (i == 1)));
                     if i != 0 {
                         if let Some(Dialog::Tx(f)) = &mut j.state_mut().dialog {
-                            (f.times, f.plus, f.amount) = (3, true, "250,00".into());
+                            (f.times, f.plus, f.amount) = (3, true, "250.00".into());
                         }
                         j.run_steps(6);
                     }
@@ -1509,11 +1516,11 @@ mod shots {
     #[test]
     fn list_order() {
         let k = |v: &&str, _: &str| if v.is_empty() { SortKey::Nothing } else { SortKey::text(v) };
-        let mut v = vec!["Lazer", "", "água", "Mercado", "Aluguel"];
-        Sorting::new_version("x", false).apply(&mut v, |_, v, c| k(v, c));
-        assert_eq!(v, ["água", "Aluguel", "Lazer", "Mercado", ""], "sem ligar para acento e maiúscula");
-        Sorting::new_version("x", true).apply(&mut v, |_, v, c| k(v, c));
-        assert_eq!(v, ["Mercado", "Lazer", "Aluguel", "água", ""], "sem valor fica no fim nos dois sentidos");
+        let mut v = vec!["Leisure", "", "éclair", "Market", "Egg"];
+        Sorting::new("x", false).apply(&mut v, |_, v, c| k(v, c));
+        assert_eq!(v, ["éclair", "Egg", "Leisure", "Market", ""], "accents and case do not matter");
+        Sorting::new("x", true).apply(&mut v, |_, v, c| k(v, c));
+        assert_eq!(v, ["Market", "Leisure", "Egg", "éclair", ""], "no value goes last both ways");
     }
 
     /// Clicks the title of every column of every list, and the total money card.
@@ -1524,7 +1531,7 @@ mod shots {
         let month = FinApp::current_month();
         let (bank, cash_id) = (data.accounts[0].id, data.accounts[1].id);
         for (i, (name, cat, amount, account)) in
-            [("Feira", "Mercado", 900_00, bank), ("Cinema", "Lazer", 250_00, cash_id), ("ônibus", "Transporte", 100_00, bank)].into_iter().enumerate()
+            [("Fair", "Groceries", 900_00, bank), ("Cinema", "Leisure", 250_00, cash_id), ("über", "Transport", 100_00, bank)].into_iter().enumerate()
         {
             let id = data.new_id();
             let category_id = data.find_category(cat, Kind::Expense);
@@ -1545,12 +1552,12 @@ mod shots {
             data.transactions.push(t);
         }
         let id = data.new_id();
-        data.transfers.push(Transfer { id, date: today, from: Some(bank), to: Some(cash_id), amount_cents: 300_00, description: "Saque".into() });
+        data.transfers.push(Transfer { id, date: today, from: Some(bank), to: Some(cash_id), amount_cents: 300_00, description: "Withdrawal".into() });
         let folder = std::env::temp_dir().join(format!("buckme-lists-{}", std::process::id()));
         let mut j = egui_kittest::Harness::builder().with_size(vec2(1280.0, 840.0)).with_step_dt(0.05).build_eframe(|cc| {
             theme::install(&cc.egui_ctx);
-            let local_copy = LocalCopy::new_version(data.clone());
-            let cloud = Cloud::new_version(&local_copy, cc.egui_ctx.clone());
+            let local_copy = LocalCopy::new(data.clone());
+            let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
             FinApp::build(&cc.egui_ctx, local_copy, folder.join("copy.json"), cloud, true)
         });
         // order of the names on screen, from top to bottom
@@ -1566,44 +1573,44 @@ mod shots {
 
         j.state_mut().go(Tab::Categories);
         j.run_steps(20);
-        let (m, l, t) = ("Mercado", "Lazer", "Transporte");
+        let (m, l, t) = ("Groceries", "Leisure", "Transport");
         for (column, first) in [
-            ("Categoria", [l, m, t]),
-            ("Gasto no mês", [m, l, t]),
-            ("Limite mensal", [m, t, l]),
-            ("Uso do limite", [l, m, t]),
-            ("Situação", [l, m, t]),
+            ("Category", [m, l, t]),
+            ("Spent in the month", [m, l, t]),
+            ("Monthly limit", [m, t, l]),
+            ("Limit used", [l, m, t]),
+            ("Status", [l, m, t]),
         ] {
-            click_on(&mut j, &format!("Ordenar por {column}"));
+            click_on(&mut j, &format!("Sort by {column}"));
             assert_eq!(view(&j, &[m, l, t]), first, "{column}");
-            click_on(&mut j, &format!("Ordenar por {column}"));
+            click_on(&mut j, &format!("Sort by {column}"));
             let mut reversed = first;
             reversed.reverse();
-            assert_eq!(view(&j, &[m, l, t]), reversed, "{column} ao contrário");
+            assert_eq!(view(&j, &[m, l, t]), reversed, "{column} reversed");
         }
 
         j.state_mut().go(Tab::Transactions);
         j.run_steps(20);
-        let (f, c, o) = ("Feira", "Cinema", "ônibus");
-        for (column, first) in [("Descrição", [c, f, o]), ("Categoria", [c, f, o]), ("Valor", [o, c, f]), ("Data", [o, c, f])] {
-            click_on(&mut j, &format!("Ordenar por {column}"));
+        let (f, c, o) = ("Fair", "Cinema", "über");
+        for (column, first) in [("Description", [c, f, o]), ("Category", [f, c, o]), ("Amount", [o, c, f]), ("Date", [o, c, f])] {
+            click_on(&mut j, &format!("Sort by {column}"));
             assert_eq!(view(&j, &[f, c, o]), first, "{column}");
         }
-        click_on(&mut j, "Ordenar por Data");
-        assert_eq!(view(&j, &[f, c, o]), [f, c, o], "do mais antigo para o mais novo");
+        click_on(&mut j, "Sort by Date");
+        assert_eq!(view(&j, &[f, c, o]), [f, c, o], "from oldest to newest");
 
         j.state_mut().go(Tab::Accounts);
         j.run_steps(20);
-        assert!(j.query_by_label(c).is_none(), "o extrato do banco não tem o que foi pago em dinheiro");
-        click_on(&mut j, "Ver extrato geral");
-        assert_eq!(view(&j, &[f, c, o, "Saque"]), ["Saque", o, c, f]);
+        assert!(j.query_by_label(c).is_none(), "the bank statement does not have what was paid in cash");
+        click_on(&mut j, "See the full statement");
+        assert_eq!(view(&j, &[f, c, o, "Withdrawal"]), ["Withdrawal", o, c, f]);
         let lines = j.state().statement(None);
         assert_eq!(lines.len(), 4);
-        assert_eq!((lines[0].balance, lines[1].balance), (-1250_00, -1250_00), "transferência não muda o total");
+        assert_eq!((lines[0].balance, lines[1].balance), (-1250_00, -1250_00), "a transfer does not change the total");
         assert_eq!(lines[0].balance, j.state().data.balance_until(today));
-        click_on(&mut j, "Ordenar por Conta");
-        assert_eq!(view(&j, &[f, c, o, "Saque"]), [o, f, "Saque", c]);
-        click_on(&mut j, "Ver extrato de Dinheiro");
+        click_on(&mut j, "Sort by Account");
+        assert_eq!(view(&j, &[f, c, o, "Withdrawal"]), [o, f, "Withdrawal", c]);
+        click_on(&mut j, "See the statement of Cash");
         assert!(j.query_by_label(f).is_none() && !j.state().all_accounts);
     }
 
@@ -1616,14 +1623,14 @@ mod shots {
             let ctx = j.ctx.clone();
             j.state_mut().set_dark(&ctx, size == "big");
             for (name, tab, column, pass) in [
-                ("all", Tab::Accounts, "Conta", "Ordenar por Valor"),
-                ("entries", Tab::Transactions, "Valor", "Ordenar por Categoria"),
-                ("categorias", Tab::Categories, "Situação", "Ordenar por Limite mensal"),
+                ("all", Tab::Accounts, "Account", "Sort by Amount"),
+                ("entries", Tab::Transactions, "Amount", "Sort by Category"),
+                ("categories", Tab::Categories, "Status", "Sort by Monthly limit"),
             ] {
                 j.state_mut().go(tab);
                 j.state_mut().open_statement(None);
                 j.run_steps(25);
-                j.get_by_label(&format!("Ordenar por {column}")).click();
+                j.get_by_label(&format!("Sort by {column}")).click();
                 j.run_steps(3);
                 j.get_by_label(pass).hover();
                 j.run_steps(12);
@@ -1645,7 +1652,7 @@ mod shots {
             data.transactions.push(Transaction {
                 id,
                 date: add_months_date(today, (i % 8) as i32 - 5),
-                description: format!("Compra {i}"),
+                description: format!("Purchase {i}"),
                 amount_cents: 100 + (i as i64 * 7919) % 90_000,
                 kind,
                 category_id: cats.get(i as usize % (cats.len() + 1)).copied(),
@@ -1660,8 +1667,8 @@ mod shots {
             let folder = std::env::temp_dir().join(format!("buckme-tour-{}-{w}", std::process::id()));
             let mut j = egui_kittest::Harness::builder().with_size(vec2(w, h)).with_step_dt(0.03).build_eframe(|cc| {
                 theme::install(&cc.egui_ctx);
-                let local_copy = LocalCopy::new_version(data.clone());
-                let cloud = Cloud::new_version(&local_copy, cc.egui_ctx.clone());
+                let local_copy = LocalCopy::new(data.clone());
+                let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
                 FinApp::build(&cc.egui_ctx, local_copy, folder.join("copy.json"), cloud, true)
             });
             let mut n = 0u32;
@@ -1701,23 +1708,23 @@ mod shots {
         let folder = std::env::temp_dir().join(format!("buckme-version-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         for (w, h) in [(960.0, 640.0), (1280.0, 840.0)] {
-            let local_copy = LocalCopy { local_only: true, ..LocalCopy::new_version(Data::with_defaults()) };
+            let local_copy = LocalCopy { local_only: true, ..LocalCopy::new(Data::with_defaults()) };
             let mut j = egui_kittest::Harness::builder().with_size(vec2(w, h)).with_step_dt(0.05).build_eframe(|cc| {
                 theme::install(&cc.egui_ctx);
-                let cloud = Cloud::new_version(&local_copy, cc.egui_ctx.clone());
+                let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
                 FinApp::build(&cc.egui_ctx, local_copy, folder.join("copy.json"), cloud, true)
             });
             for s in [Status::Unknown, Status::UpToDate] {
-                j.state_mut().updates = UpdateChecker::com(s);
+                j.state_mut().updates = UpdateChecker::with_status(s);
                 j.run_steps(3);
-                assert!(j.query_by_label("Atualização disponível").is_none());
+                assert!(j.query_by_label("Update available").is_none());
             }
-            j.state_mut().updates = UpdateChecker::com(Status::New("1.1.0".into()));
+            j.state_mut().updates = UpdateChecker::with_status(Status::New("9.9.9".into()));
             j.run_steps(3);
-            let button = j.get_by_label("Atualização disponível").rect();
-            assert!(button.top() >= j.get_by_label("Câmbio").rect().bottom(), "por cima do Câmbio em {w}x{h}");
-            assert!(button.bottom() <= j.get_by_label("Configurações").rect().top());
-            j.get_by_label("Atualização disponível").hover();
+            let button = j.get_by_label("Update available").rect();
+            assert!(button.top() >= j.get_by_label("Exchange").rect().bottom(), "over Exchange at {w}x{h}");
+            assert!(button.bottom() <= j.get_by_label("Settings").rect().top());
+            j.get_by_label("Update available").hover();
             j.run_steps(20);
             if let Some(f) = &shots {
                 j.render().unwrap().save(f.join(format!("version-{w}.png"))).unwrap();
@@ -1728,10 +1735,10 @@ mod shots {
                 j.state_mut().menu.open = false;
                 j.run_steps(25);
             }
-            j.get_by_role_and_label(egui::accesskit::Role::Button, "Atualização disponível").click();
+            j.get_by_role_and_label(egui::accesskit::Role::Button, "Update available").click();
             j.step();
             let opened = j.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(u) if u.url == PAGE_URL));
-            assert!(opened, "clicar abre a página do projeto");
+            assert!(opened, "clicking opens the project page");
         }
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -1763,33 +1770,33 @@ mod shots {
             });
             id
         };
-        let (spent, account) = (new("Pastel", 50_00, false), new("Luz", 90_00, true));
+        let (spent, account) = (new("Pastry", 50_00, false), new("Power", 90_00, true));
         let mov = data.new_id();
-        data.transfers.push(Transfer { id: mov, date: today, from: bank, to: cash_id, amount_cents: 20_00, description: "Saque".into() });
-        let local_copy = LocalCopy { local_only: true, ..LocalCopy::new_version(data) };
+        data.transfers.push(Transfer { id: mov, date: today, from: bank, to: cash_id, amount_cents: 20_00, description: "Withdrawal".into() });
+        let local_copy = LocalCopy { local_only: true, ..LocalCopy::new(data) };
         let mut j = egui_kittest::Harness::builder().with_size(vec2(1280.0, 840.0)).with_step_dt(0.05).build_eframe(|cc| {
             theme::install(&cc.egui_ctx);
-            let cloud = Cloud::new_version(&local_copy, cc.egui_ctx.clone());
+            let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
             FinApp::build(&cc.egui_ctx, local_copy, folder.join("copy.json"), cloud, true)
         });
         let is_editing = |j: &egui_kittest::Harness<FinApp>| match &j.state().dialog {
             Some(Dialog::Tx(f)) => f.editing,
             _ => None,
         };
-        for (tab, name, id) in [(Tab::Transactions, "Pastel", spent), (Tab::Accounts, "Pastel", spent), (Tab::Dashboard, "Pastel", spent), (Tab::Bills, "Luz", account)] {
+        for (tab, name, id) in [(Tab::Transactions, "Pastry", spent), (Tab::Accounts, "Pastry", spent), (Tab::Dashboard, "Pastry", spent), (Tab::Bills, "Power", account)] {
             j.state_mut().go(tab);
             j.state_mut().open_statement(None);
             j.state_mut().tab = tab;
             j.state_mut().dashboard_tab = 2;
             j.run_steps(25);
             // in the middle of the row, on top of the text
-            let r = j.get_by_label(&format!("Abrir {name}")).rect();
+            let r = j.get_by_label(&format!("Open {name}")).rect();
             for x in [r.left() + 40.0, r.center().x] {
                 j.drag_at(pos2(x, r.center().y));
                 j.run_steps(1);
                 j.drop_at(pos2(x, r.center().y));
                 j.run_steps(6);
-                assert_eq!(is_editing(&j), Some(id), "{tab:?} em {x}");
+                assert_eq!(is_editing(&j), Some(id), "{tab:?} at {x}");
                 j.key_press(egui::Key::Escape);
                 j.run_steps(6);
                 assert!(j.state().dialog.is_none());
@@ -1801,33 +1808,33 @@ mod shots {
         assert_eq!(balance(&j), -50_00);
         j.state_mut().go(Tab::Accounts);
         j.run_steps(25);
-        j.get_by_label("Abrir Pastel").click();
+        j.get_by_label("Open Pastry").click();
         j.run_steps(8);
         if let Some(Dialog::Tx(f)) = &mut j.state_mut().dialog {
             f.kind = Kind::Income;
         }
         j.run_steps(2);
-        j.get_by_label("Salvar").click();
+        j.get_by_label("Save").click();
         j.run_steps(8);
         assert_eq!(balance(&j), 50_00);
 
         // and the trash can cancels it all
-        j.get_by_label("Abrir Pastel").click();
+        j.get_by_label("Open Pastry").click();
         j.run_steps(8);
-        j.get_by_label("Excluir").click();
+        j.get_by_label("Delete").click();
         j.run_steps(8);
         assert!(matches!(j.state().dialog, Some(Dialog::Confirm(Confirm::DeleteTx(id))) if id == spent));
-        j.get_by_label("Excluir").click();
+        j.get_by_label("Delete").click();
         j.run_steps(8);
         assert_eq!((balance(&j), j.state().data.transactions.len()), (0, 1));
 
         // transfer: shows what it was, and deleting gives the money back to the accounts
-        j.get_by_label("Abrir Saque").click();
+        j.get_by_label("Open Withdrawal").click();
         j.run_steps(8);
         assert!(matches!(j.state().dialog, Some(Dialog::ViewMov(id)) if id == mov));
-        j.get_by_label("Excluir").click();
+        j.get_by_label("Delete").click();
         j.run_steps(8);
-        j.get_by_label("Excluir").click();
+        j.get_by_label("Delete").click();
         j.run_steps(8);
         assert!(j.state().data.transfers.is_empty() && j.state().data.account_balance(cash_id.unwrap(), today) == 0);
         drop(j);
@@ -1865,19 +1872,19 @@ mod shots {
             j.state_mut().preferences = Preferences::default();
             j.state_mut().set_dark(&ctx, dark);
             j.run_steps(5);
-            j.get_by_label("Configurações").click();
+            j.get_by_label("Settings").click();
             j.run_steps(25);
             assert!(j.state().tab == Tab::Config);
             j.render().unwrap().save(folder.join(format!("settings-{size}.png"))).unwrap();
 
-            j.get_by_label("Automático").click();
+            j.get_by_label("Automatic").click();
             j.run_steps(3);
             assert_eq!(j.state().data.dark_mode, None);
-            j.get_by_label(if dark { "Claro" } else { "Escuro" }).click();
+            j.get_by_label(if dark { "Light" } else { "Dark" }).click();
             j.run_steps(30);
             assert_eq!((j.state().data.dark_mode, j.state().dark), (Some(!dark), !dark));
-            j.get_by_label("Animações").click();
-            j.get_by_label("Menu com os nomes").click();
+            j.get_by_label("Animations").click();
+            j.get_by_label("Menu with names").click();
             j.run_steps(3);
             assert!(!j.state().preferences.animations && j.state().preferences.menu_open);
             // without animations, the page changes and the menu opens at once
@@ -1889,12 +1896,12 @@ mod shots {
             j.state_mut().go(Tab::Config);
             j.run_steps(3);
             j.render().unwrap().save(folder.join(format!("settings-{size}-changed.png"))).unwrap();
-            j.get_by_label("Mascote").click();
+            j.get_by_label("Mascot").click();
             j.run_steps(6);
             let shot = |j: &mut egui_kittest::Harness<FinApp>, name: &str| j.render().unwrap().save(folder.join(format!("settings-{size}-{name}.png"))).unwrap();
             shot(&mut j, "mascot");
             // drags the richest goal to the end and releases: only then it saves
-            let r = j.get_by_role_and_label(egui::accesskit::Role::Slider, "Cheio da grana").rect();
+            let r = j.get_by_role_and_label(egui::accesskit::Role::Slider, "Loaded").rect();
             let before = j.state().data.goals;
             j.drag_at(pos2(r.left() + 24.0 + (r.width() - 48.0) * buckme_core::mood::place(before[2]), r.center().y));
             j.run_steps(2);
@@ -1906,17 +1913,17 @@ mod shots {
             j.run_steps(6);
             assert_eq!(j.state().data.goals, [before[0], before[1], 100_000_000]);
             // typing a high value in the lowest goal pushes the ones above
-            let field = j.get_by_role_and_label(egui::accesskit::Role::TextInput, "Valor de No aperto");
+            let field = j.get_by_role_and_label(egui::accesskit::Role::TextInput, "Amount for Tight");
             field.focus();
             j.run_steps(2);
             j.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-            j.get_by_role_and_label(egui::accesskit::Role::TextInput, "Valor de No aperto").type_text("2.500");
+            j.get_by_role_and_label(egui::accesskit::Role::TextInput, "Amount for Tight").type_text("2,500");
             j.run_steps(2);
             j.key_press(egui::Key::Enter);
             j.run_steps(6);
             assert_eq!(j.state().data.goals, [250_000, 300_000, 100_000_000]);
             shot(&mut j, "mascot-typed");
-            j.get_by_label("Voltar às do começo").click();
+            j.get_by_label("Back to the original ones").click();
             j.run_steps(4);
             assert_eq!(j.state().data.goals, buckme_core::mood::DEFAULT_GOALS);
             drop(j);
@@ -1952,9 +1959,9 @@ mod shots {
 
             j.state_mut().go(Tab::Home);
             j.run_steps(20);
-            j.get_by_label_contains("No banco:").click_secondary();
+            j.get_by_label_contains("In the bank:").click_secondary();
             shot(&mut j, "menu");
-            j.get_by_label("Converter em euro").click();
+            j.get_by_label("Convert to euro").click();
             j.run_steps(20);
             let e = &j.state().choices;
             assert!(j.state().tab == Tab::Exchange && e.currency == "EUR" && e.source == Source::Bank);

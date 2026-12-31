@@ -10,8 +10,7 @@ out/
 local.env
 
 # user data
-dados*.json
-*copia-local*.json
-antes-do-banco-*.json
-antes-de-importar-*.json
-do-banco-*.json
+buckme*.json
+local-copy*.json
+before-*.json
+from-database-*.json

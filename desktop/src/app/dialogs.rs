@@ -1,10 +1,11 @@
 //! Forms in dialogs, opened only when the user asks.
 
 use super::*;
-use crate::model::without_accents;
+use crate::model::{payment_codes, payment_name, without_accents};
+use buckme_core::i18n::{is_translation, tr};
 
-const NOT_GIVEN: &str = "Não informado";
-const HOW_IT_CARRIES: &str = "O que sobrar do limite passa para o mês seguinte, e o que passar é descontado dele.";
+const NOT_GIVEN: &str = key!("Not informed");
+const HOW_IT_CARRIES: &str = key!("What is left of the limit goes to the next month, and what goes over is taken from it.");
 
 // ---------------------------------------------------------------------- forms
 
@@ -34,8 +35,8 @@ pub struct TxForm {
 }
 
 fn default_category(data: &Data, kind: Kind) -> Option<u64> {
-    let name = if kind == Kind::Income { "Outras receitas" } else { "Outros" };
-    data.find_category(name, kind).or(data.first_category(kind))
+    let name = if kind == Kind::Income { "Other income" } else { "Other" };
+    data.default_category(name, kind).or(data.first_category(kind))
 }
 
 impl TxForm {
@@ -94,12 +95,12 @@ impl TxForm {
 
     fn title(&self) -> &'static str {
         match (self.editing.is_some(), self.kind, self.to_pay) {
-            (false, Kind::Income, _) => "Nova receita",
-            (false, Kind::Expense, false) => "Nova despesa",
-            (false, Kind::Expense, true) => "Nova conta a pagar",
-            (true, Kind::Income, _) => "Editar receita",
-            (true, Kind::Expense, false) => "Editar despesa",
-            (true, Kind::Expense, true) => "Editar conta a pagar",
+            (false, Kind::Income, _) => t!("New income"),
+            (false, Kind::Expense, false) => t!("New expense"),
+            (false, Kind::Expense, true) => t!("New bill to pay"),
+            (true, Kind::Income, _) => t!("Edit income"),
+            (true, Kind::Expense, false) => t!("Edit expense"),
+            (true, Kind::Expense, true) => t!("Edit bill to pay"),
         }
     }
 }
@@ -273,9 +274,9 @@ pub(super) enum Out {
     Next(Dialog),
 }
 
-/// "Valor (R$)", with the symbol of the main currency.
+/// "Amount ($)", with the symbol of the main currency.
 fn in_currency(label: &str) -> String {
-    format!("{label} ({})", main_currency().symbol)
+    format!("{label} ({})", main_currency().symbol())
 }
 
 fn submit_key(ctx: &egui::Context) -> bool {
@@ -381,7 +382,7 @@ impl FinApp {
         let (close, res) = modal(ctx, "dlg_tx", f.title(), 520.0, tight, |ui| {
             let p = pal(ui);
             let sel = if f.kind == Kind::Income { 0 } else { 1 };
-            if let Some(i) = segment(ui, &["Receita", "Despesa"], sel, SegStyle::Kind, Some(ui.available_width()), false) {
+            if let Some(i) = segment(ui, &[t!("Income"), t!("Expense")], sel, SegStyle::Kind, Some(ui.available_width()), false) {
                 let k = if i == 0 { Kind::Income } else { Kind::Expense };
                 if k != f.kind {
                     f.kind = k;
@@ -395,12 +396,12 @@ impl FinApp {
             let to_pay = f.to_pay && !income;
             let several = f.times > 1;
             ui.add_space(gap);
-            let amount = if several && !income { "Valor de cada parcela" } else { "Valor" };
+            let amount = if several && !income { t!("Amount of each installment") } else { t!("Amount") };
             let date_and_name = match (to_pay, several) {
-                (true, true) => "Primeiro vencimento",
-                (true, false) => "Vencimento",
-                (false, true) => "Data da primeira",
-                (false, false) => "Data",
+                (true, true) => t!("First due date"),
+                (true, false) => t!("Due date"),
+                (false, true) => t!("Date of the first one"),
+                (false, false) => t!("Date"),
             };
             two(
                 ui,
@@ -409,25 +410,25 @@ impl FinApp {
                 |ui| labeled(ui, date_and_name, |ui| date_field(ui, &mut f.date, h, None)),
             );
             ui.add_space(gap);
-            let sample = if income { "Ex. Salário" } else { "Ex. Mercado, aluguel, notebook" };
-            let changed = labeled(ui, "O que foi?", |ui| text_input(ui, &mut f.description, sample, h).changed());
+            let sample = if income { t!("E.g. Salary") } else { t!("E.g. Groceries, rent, laptop") };
+            let changed = labeled(ui, t!("What was it?"), |ui| text_input(ui, &mut f.description, sample, h).changed());
             if changed && !f.selected_category {
                 f.category = data.guess_category(&f.description, kind).or(f.category);
             }
             ui.add_space(gap);
             let before = f.category;
             let account = if income {
-                "Entrou em"
+                t!("It went into")
             } else if to_pay {
-                "Vou pagar com"
+                t!("I will pay from")
             } else {
-                "Saiu de"
+                t!("It came out of")
             };
             two(
                 ui,
                 gap,
                 |ui| {
-                    labeled(ui, "Categoria", |ui| {
+                    labeled(ui, t!("Category"), |ui| {
                         combo(ui, "tx_cat", &data.category_name(f.category), h, |ui| {
                             for c in data.categories.iter().filter(|c| c.kind == kind) {
                                 ui.selectable_value(&mut f.category, Some(c.id), c.name.as_str());
@@ -448,20 +449,20 @@ impl FinApp {
                     ui,
                     gap,
                     |ui| {
-                        let (name, suffix_text) = if income { ("Repetir por quantos meses?", if several { " meses" } else { " mês" }) } else { ("Em quantas vezes?", "x") };
+                        let name = if income { t!("Repeat for how many months?") } else { t!("In how many installments?") };
                         labeled(ui, name, |ui| {
                             ui.spacing_mut().interact_size = vec2(ui.available_width(), h);
-                            ui.add(egui::DragValue::new(&mut f.times).range(1..=120).speed(0.1).suffix(suffix_text))
-                                .on_hover_text("Clique para digitar ou arraste para os lados");
+                            ui.add(egui::DragValue::new(&mut f.times).range(1..=120).speed(0.1).custom_formatter(move |n, _| if income { tn!(n, "{n} month", "{n} months") } else { format!("{n}x") }).custom_parser(|s| parse_decimal(s)))
+                                .on_hover_text(t!("Click to type or drag sideways"));
                         })
                     },
                     |ui| {
                         if income {
                             return;
                         }
-                        labeled(ui, "Já pagou?", |ui| {
+                        labeled(ui, t!("Already paid?"), |ui| {
                             let sel = f.to_pay as usize;
-                            if let Some(i) = segment(ui, &["Já paguei", "Vou pagar"], sel, SegStyle::Brand, Some(ui.available_width()), false) {
+                            if let Some(i) = segment(ui, &[t!("Paid"), t!("Not yet")], sel, SegStyle::Brand, Some(ui.available_width()), false) {
                                 f.to_pay = i == 1;
                             }
                         });
@@ -470,20 +471,20 @@ impl FinApp {
                 if several {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let name = if income { "Numerar (1/3)" } else { "Numerar as parcelas (1/3)" };
+                        let name = if income { t!("Number them (1/3)") } else { t!("Number the installments (1/3)") };
                         ui.checkbox(&mut f.number_them, rt(name, 13.0, 450.0, p.text));
                         if let Some(v) = parse_money(&f.amount) {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(rt(format!("Total: {}", format_money(v.abs() * f.times as i64)), 13.0, 560.0, p.text));
+                                ui.label(rt(t!("Total: {amount}", amount = format_money(v.abs() * f.times as i64)), 13.0, 560.0, p.text));
                             });
                         }
                     });
                 }
                 let banknote = match (income, future, f.to_pay, several) {
                     (true, ..) => None,
-                    (_, true, ..) => Some("A data ainda não chegou, então entra em Faturas."),
-                    (_, _, true, _) => Some("Entra em Faturas. O saldo só muda quando você pagar."),
-                    (_, _, false, true) => Some("As próximas parcelas entram em Faturas, para pagar depois."),
+                    (_, true, ..) => Some(t!("The date is in the future, so it goes to Bills.")),
+                    (_, _, true, _) => Some(t!("It goes to Bills. The balance only changes when you pay.")),
+                    (_, _, false, true) => Some(t!("The next installments go to Bills, to pay later.")),
                     _ => None,
                 };
                 if let Some(t) = banknote {
@@ -498,27 +499,27 @@ impl FinApp {
                     ui,
                     gap,
                     |ui| {
-                        labeled(ui, "Forma de pagamento", |ui| {
-                            let current = if f.payment.is_empty() { NOT_GIVEN.to_string() } else { f.payment.clone() };
+                        labeled(ui, t!("Payment method"), |ui| {
+                            let current = if f.payment.is_empty() { tr(NOT_GIVEN) } else { payment_name(&f.payment) }.to_string();
                             combo(ui, "tx_payment", &current, h, |ui| {
-                                ui.selectable_value(&mut f.payment, String::new(), NOT_GIVEN);
-                                for p in PAYMENT_METHODS {
+                                ui.selectable_value(&mut f.payment, String::new(), tr(NOT_GIVEN));
+                                for p in payment_codes() {
                                     // paying in cash already selects the cash account
-                                    in_cash |= ui.selectable_value(&mut f.payment, p.to_string(), p).clicked() && p == "Dinheiro";
+                                    in_cash |= ui.selectable_value(&mut f.payment, p.to_string(), payment_name(p)).clicked() && p == "cash";
                                 }
                             })
                         })
                     },
-                    |ui| labeled(ui, "Observação", |ui| { text_input(ui, &mut f.notes, "Opcional", h); }),
+                    |ui| labeled(ui, t!("Note"), |ui| { text_input(ui, &mut f.notes, t!("Optional"), h); }),
                 );
                 if in_cash {
                     f.account = data.cash_account().or(f.account);
                 }
-            } else if ActionButton::new(Btn::Link, "Mais opções").icon(Icon::Plus).font(13.0).h(26.0).show(ui).clicked() {
+            } else if ActionButton::new(Btn::Link, t!("More options")).icon(Icon::Plus).font(13.0).h(26.0).show(ui).clicked() {
                 f.plus = true;
             }
             error_line(ui, &f.error);
-            modal_footer_with_delete(ui, "Salvar", Btn::Primary, tight, (!new).then_some(&mut delete))
+            modal_footer_with_delete(ui, t!("Save"), Btn::Primary, tight, (!new).then_some(&mut delete))
         });
         match f.editing {
             Some(id) if delete => Out::Next(Dialog::Confirm(Confirm::DeleteTx(id))),
@@ -540,12 +541,12 @@ impl FinApp {
         let Some(t) = self.data.transfers.iter().find(|t| t.id == id) else { return Out::Close };
         let account = |c: Option<u64>| c.map(|c| self.data.account_name(Some(c)));
         let accounts = match (account(t.from), account(t.to)) {
-            (Some(a), Some(b)) => format!("De {a} para {b}"),
+            (Some(a), Some(b)) => t!("From {from} to {to}", from = a, to = b),
             (a, b) => a.or(b).unwrap_or_default(),
         };
         // in an adjustment, leaving an account means the balance goes down
         let amount = if t.to.is_none() { money_text(-t.amount_cents) } else { money_text(t.amount_cents) };
-        let (mut delete, mut close) = (false, false);
+        let (mut delete, mut done) = (false, false);
         let (close, _) = modal(ctx, "dlg_view_mov", t.kind_label(), 420.0, false, |ui| {
             let p = pal(ui);
             ui.label(big(amount, 30.0, p.brand));
@@ -557,15 +558,15 @@ impl FinApp {
             }
             ui.add_space(20.0);
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), Layout::right_to_left(Align::Center), |ui| {
-                close = ActionButton::new(Btn::Primary, "Fechar").show(ui).clicked();
+                done = ActionButton::new(Btn::Primary, t!("Close")).show(ui).clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    delete = ActionButton::new(Btn::Default, "Excluir").icon(Icon::Trash2).show(ui).clicked();
+                    delete = ActionButton::new(Btn::Default, t!("Delete")).icon(Icon::Trash2).show(ui).clicked();
                 });
             });
         });
         if delete {
             Out::Next(Dialog::Confirm(Confirm::DeleteTransfer(id)))
-        } else if close || close {
+        } else if close || done {
             Out::Close
         } else {
             Out::Stay
@@ -575,8 +576,8 @@ impl FinApp {
     fn mov_dialog(&self, ctx: &egui::Context, f: &mut MovForm, focus: bool, tight: bool) -> Out {
         let data = &self.data;
         let (title, label) = match f.mode {
-            MovMode::Transfer => ("Transferir dinheiro", "Transferir"),
-            MovMode::Adjust => ("Corrigir saldo", "Corrigir saldo"),
+            MovMode::Transfer => (t!("Move money"), t!("Move")),
+            MovMode::Adjust => (t!("Fix balance"), t!("Fix balance")),
         };
         let h = if tight { 34.0 } else { 42.0 };
         let gap = 14.0;
@@ -586,12 +587,12 @@ impl FinApp {
             two(
                 ui,
                 gap,
-                |ui| labeled(ui, if transfer { "Sai de" } else { "Conta" }, |ui| account_combo(ui, "mov_account", data, &mut f.account, h)),
+                |ui| labeled(ui, if transfer { t!("From") } else { t!("Account") }, |ui| account_combo(ui, "mov_account", data, &mut f.account, h)),
                 |ui| {
                     if transfer {
-                        labeled(ui, "Entra em", |ui| account_combo(ui, "mov_to", data, &mut f.to_account, h));
+                        labeled(ui, t!("To"), |ui| account_combo(ui, "mov_to", data, &mut f.to_account, h));
                     } else {
-                        labeled(ui, "Data", |ui| { date_field(ui, &mut f.date, h, None); })
+                        labeled(ui, t!("Date"), |ui| { date_field(ui, &mut f.date, h, None); })
                     }
                 },
             );
@@ -599,7 +600,7 @@ impl FinApp {
                 let date = if fix { parse_date(&f.date).unwrap_or_else(|| Local::now().date_naive()) } else { Local::now().date_naive() };
                 ui.add_space(8.0);
                 ui.label(rt(
-                    format!("Saldo de {} · {}", data.account_name(Some(acc)), money_text(data.account_balance(acc, date))),
+                    t!("Balance of {account}: {amount}", account = data.account_name(Some(acc)), amount = money_text(data.account_balance(acc, date))),
                     12.0,
                     450.0,
                     pal(ui).sub,
@@ -610,22 +611,22 @@ impl FinApp {
                 ui,
                 gap,
                 |ui| {
-                    labeled(ui, &in_currency(if fix { "Saldo correto" } else { "Valor" }), |ui| {
+                    labeled(ui, &in_currency(if fix { t!("Right balance") } else { t!("Amount") }), |ui| {
                         focus_if(text_input(ui, &mut f.amount, "0,00", h), focus)
                     })
                 },
                 |ui| {
                     if transfer {
-                        labeled(ui, "Data", |ui| { date_field(ui, &mut f.date, h, None); })
+                        labeled(ui, t!("Date"), |ui| { date_field(ui, &mut f.date, h, None); })
                     }
                 },
             );
             if fix {
                 ui.add_space(14.0);
-                ui.label(rt("O ajuste não altera suas receitas ou despesas.", 13.0, 420.0, pal(ui).text));
+                ui.label(rt(t!("The adjustment does not change your income or expenses."), 13.0, 420.0, pal(ui).text));
             } else {
                 ui.add_space(14.0);
-                labeled(ui, "Descrição (opcional)", |ui| text_input(ui, &mut f.description, "", h));
+                labeled(ui, t!("Description (optional)"), |ui| text_input(ui, &mut f.description, "", h));
             }
             error_line(ui, &f.error);
             modal_footer(ui, label, Btn::Primary, tight)
@@ -639,8 +640,8 @@ impl FinApp {
         // paid or deleted on another device while the dialog was open
         let Some(first) = open_count.first() else { return Out::Close };
         let total: i64 = open_count.iter().map(|t| t.amount_cents).sum();
-        let name = if open_count.len() == 1 { first.description.clone() } else { format!("{} contas", open_count.len()) };
-        let (close, res) = modal(ctx, "dlg_pay", "Marcar como pago", 440.0, false, |ui| {
+        let name = if open_count.len() == 1 { first.description.clone() } else { tn!(open_count.len(), "{n} bill", "{n} bills") };
+        let (close, res) = modal(ctx, "dlg_pay", t!("Mark as paid"), 440.0, false, |ui| {
             let p = pal(ui);
             ui.add(egui::Label::new(rt(name, 14.0, 560.0, p.text)).truncate());
             ui.label(big(format_money(total), 30.0, p.ink));
@@ -648,11 +649,11 @@ impl FinApp {
             two(
                 ui,
                 14.0,
-                |ui| labeled(ui, "Paguei com", |ui| account_combo(ui, "pay_account", data, &mut f.account, 42.0)),
-                |ui| labeled(ui, "Dia do pagamento", |ui| { date_field(ui, &mut f.date, 42.0, Some(Local::now().date_naive())); }),
+                |ui| labeled(ui, t!("I paid from"), |ui| account_combo(ui, "pay_account", data, &mut f.account, 42.0)),
+                |ui| labeled(ui, t!("Payment day"), |ui| { date_field(ui, &mut f.date, 42.0, Some(Local::now().date_naive())); }),
             );
             error_line(ui, &f.error);
-            modal_footer(ui, "Já paguei", Btn::Primary, false)
+            modal_footer(ui, t!("Paid"), Btn::Primary, false)
         });
         finish(close, res, ctx)
     }
@@ -660,14 +661,14 @@ impl FinApp {
     // ------------------------------------------------------------------ accounts
 
     fn new_account_dialog(&self, ctx: &egui::Context, f: &mut AcctForm, focus: bool) -> Out {
-        let (close, res) = modal(ctx, "dlg_new_account", "Nova conta", 500.0, false, |ui| {
-            labeled(ui, "Nome", |ui| focus_if(text_input(ui, &mut f.name, "Ex. Nubank, Poupança", 42.0), focus));
+        let (close, res) = modal(ctx, "dlg_new_account", t!("New account"), 500.0, false, |ui| {
+            labeled(ui, t!("Name"), |ui| focus_if(text_input(ui, &mut f.name, t!("E.g. My bank, Savings"), 42.0), focus));
             ui.add_space(14.0);
-            labeled(ui, "Tipo", |ui| kind_combo(ui, "new_account_kind", &mut f.kind, 42.0));
+            labeled(ui, t!("Type"), |ui| kind_combo(ui, "new_account_kind", &mut f.kind, 42.0));
             ui.add_space(14.0);
-            labeled(ui, "Saldo atual (opcional)", |ui| text_input(ui, &mut f.initial, "0,00", 42.0));
+            labeled(ui, t!("Current balance (optional)"), |ui| text_input(ui, &mut f.initial, "0,00", 42.0));
             error_line(ui, &f.error);
-            modal_footer(ui, "Criar conta", Btn::Primary, false)
+            modal_footer(ui, t!("Create account"), Btn::Primary, false)
         });
         finish(close, res, ctx)
     }
@@ -682,7 +683,7 @@ impl FinApp {
             .collect();
         let mut out = Out::Stay;
         let mut select = None;
-        let (close, _) = modal(ctx, "dlg_manage", "Gerenciar contas", 500.0, false, |ui| {
+        let (close, _) = modal(ctx, "dlg_manage", t!("Manage accounts"), 500.0, false, |ui| {
             let p = pal(ui);
             for (i, (id, name, color, bal, used)) in rows.iter().enumerate() {
                 if i > 0 {
@@ -693,7 +694,7 @@ impl FinApp {
                 ui.horizontal(|ui| {
                     ui.set_height(34.0);
                     dot(ui, color32(*color));
-                    if ActionButton::new(Btn::Link, name).font(13.0).show(ui).on_hover_text("Ver extrato").clicked() {
+                    if ActionButton::new(Btn::Link, name).font(13.0).show(ui).on_hover_text(t!("See statement")).clicked() {
                         select = Some(*id);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -701,7 +702,7 @@ impl FinApp {
                         let del = icon_button_sized(
                             ui,
                             Icon::Trash2,
-                            if *used { "Só dá para excluir uma conta sem movimentações" } else { "Excluir conta" },
+                            if *used { t!("Only an account without movements can be deleted") } else { t!("Delete account") },
                             true,
                             !*used,
                             32.0,
@@ -710,7 +711,7 @@ impl FinApp {
                         if del.clicked() {
                             out = Out::Next(Dialog::Confirm(Confirm::DeleteAccount(*id)));
                         }
-                        if icon_button(ui, Icon::Pencil, "Editar conta", false).clicked() {
+                        if icon_button(ui, Icon::Pencil, t!("Edit account"), false).clicked() {
                             if let Some(a) = self.data.account(Some(*id)) {
                                 out = Out::Next(Dialog::EditAccount(AcctEdit {
                                     id: a.id,
@@ -740,17 +741,17 @@ impl FinApp {
     }
 
     fn edit_account_dialog(&self, ctx: &egui::Context, f: &mut AcctEdit, focus: bool) -> Out {
-        let (close, res) = modal(ctx, "dlg_edit_account", "Editar conta", 500.0, false, |ui| {
-            labeled(ui, "Nome", |ui| focus_if(text_input(ui, &mut f.name, "", 42.0), focus));
+        let (close, res) = modal(ctx, "dlg_edit_account", t!("Edit account"), 500.0, false, |ui| {
+            labeled(ui, t!("Name"), |ui| focus_if(text_input(ui, &mut f.name, "", 42.0), focus));
             ui.add_space(14.0);
             two(
                 ui,
                 14.0,
-                |ui| labeled(ui, "Tipo", |ui| kind_combo(ui, "edit_account_kind", &mut f.kind, 42.0)),
-                |ui| labeled(ui, "Cor", |ui| color_field(ui, &mut f.color, 42.0)),
+                |ui| labeled(ui, t!("Type"), |ui| kind_combo(ui, "edit_account_kind", &mut f.kind, 42.0)),
+                |ui| labeled(ui, t!("Color"), |ui| color_field(ui, &mut f.color, 42.0)),
             );
             error_line(ui, &f.error);
-            modal_footer(ui, "Salvar alterações", Btn::Primary, false)
+            modal_footer(ui, t!("Save changes"), Btn::Primary, false)
         });
         finish(close, res, ctx)
     }
@@ -758,7 +759,7 @@ impl FinApp {
     fn save_account(&mut self, f: &mut AcctEdit) -> bool {
         let name = f.name.trim().to_string();
         if name.is_empty() || self.data.find_account(&name).is_some_and(|id| id != f.id) {
-            f.error = Some("Escolha um nome novo para a conta.".into());
+            f.error = Some(t!("Choose a new name for the account.").into());
             return false;
         }
         if let Some(a) = self.data.accounts.iter_mut().find(|a| a.id == f.id) {
@@ -766,7 +767,7 @@ impl FinApp {
             a.kind = f.kind;
             a.color = f.color;
         }
-        self.set_status("Conta atualizada.", false);
+        self.set_status(t!("Account updated."), false);
         self.dirty = true;
         true
     }
@@ -776,30 +777,30 @@ impl FinApp {
     fn filters_dialog(&mut self, ctx: &egui::Context, f: &mut FilterForm) -> Out {
         let data = &self.data;
         let mut clear = false;
-        let (close, res) = modal(ctx, "dlg_filters", "Filtrar lançamentos", 500.0, false, |ui| {
+        let (close, res) = modal(ctx, "dlg_filters", t!("Filter transactions"), 500.0, false, |ui| {
             two(
                 ui,
                 14.0,
                 |ui| {
                     let sel = match f.cat {
-                        None => "Todas".to_string(),
+                        None => t!("All").to_string(),
                         Some(id) => data.category_name(id),
                     };
-                    labeled(ui, "Categoria", |ui| {
+                    labeled(ui, t!("Category"), |ui| {
                         combo(ui, "filter_cat", &sel, 42.0, |ui| {
-                            ui.selectable_value(&mut f.cat, None, "Todas");
+                            ui.selectable_value(&mut f.cat, None, t!("All"));
                             for c in &data.categories {
                                 ui.selectable_value(&mut f.cat, Some(Some(c.id)), c.name.as_str());
                             }
-                            ui.selectable_value(&mut f.cat, Some(None), "Sem categoria");
+                            ui.selectable_value(&mut f.cat, Some(None), t!("No category"));
                         })
                     })
                 },
                 |ui| {
-                    let sel = if f.acc.is_none() { "Todas".to_string() } else { data.account_name(f.acc) };
-                    labeled(ui, "Conta", |ui| {
+                    let sel = if f.acc.is_none() { t!("All").to_string() } else { data.account_name(f.acc) };
+                    labeled(ui, t!("Account"), |ui| {
                         combo(ui, "filter_account", &sel, 42.0, |ui| {
-                            ui.selectable_value(&mut f.acc, None, "Todas");
+                            ui.selectable_value(&mut f.acc, None, t!("All"));
                             for a in &data.accounts {
                                 ui.selectable_value(&mut f.acc, Some(a.id), a.name.as_str());
                             }
@@ -809,14 +810,14 @@ impl FinApp {
             );
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut f.all, rt("Todos os meses", 13.0, 450.0, pal(ui).text));
+                ui.checkbox(&mut f.all, rt(t!("All months"), 13.0, 450.0, pal(ui).text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ActionButton::new(Btn::Link, "Limpar filtros").show(ui).clicked() {
+                    if ActionButton::new(Btn::Link, t!("Clear filters")).show(ui).clicked() {
                         clear = true;
                     }
                 });
             });
-            modal_footer(ui, "Aplicar filtros", Btn::Primary, false)
+            modal_footer(ui, t!("Apply filters"), Btn::Primary, false)
         });
         if clear {
             let (k, s) = (self.filter_kind, self.search.clone());
@@ -831,11 +832,11 @@ impl FinApp {
     // ------------------------------------------------------------------ categories
 
     fn category_dialog(&self, ctx: &egui::Context, f: &mut CatForm, focus: bool) -> Out {
-        let title = if f.editing.is_some() { "Editar categoria" } else { "Nova categoria" };
+        let title = if f.editing.is_some() { t!("Edit category") } else { t!("New category") };
         let (close, res) = modal(ctx, "dlg_category", title, 500.0, false, |ui| {
             if f.editing.is_none() {
                 let sel = if f.kind == Kind::Income { 0 } else { 1 };
-                if let Some(i) = segment(ui, &["Receita", "Despesa"], sel, SegStyle::Kind, Some(ui.available_width()), false) {
+                if let Some(i) = segment(ui, &[t!("Income"), t!("Expense")], sel, SegStyle::Kind, Some(ui.available_width()), false) {
                     f.kind = if i == 0 { Kind::Income } else { Kind::Expense };
                 }
                 ui.add_space(16.0);
@@ -846,34 +847,35 @@ impl FinApp {
                 let name_w = (w - 14.0) * 0.75;
                 ui.allocate_ui_with_layout(vec2(name_w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(name_w);
-                    labeled(ui, "Nome", |ui| focus_if(text_input(ui, &mut f.name, "Ex. Viagens", 42.0), focus && !f.focus_limit));
+                    labeled(ui, t!("Name"), |ui| focus_if(text_input(ui, &mut f.name, t!("E.g. Travel"), 42.0), focus && !f.focus_limit));
                 });
                 ui.allocate_ui_with_layout(vec2(w - 14.0 - name_w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(w - 14.0 - name_w);
-                    labeled(ui, "Cor", |ui| color_field(ui, &mut f.color, 42.0));
+                    labeled(ui, t!("Color"), |ui| color_field(ui, &mut f.color, 42.0));
                 });
             });
             if f.kind == Kind::Expense {
                 ui.add_space(14.0);
-                labeled(ui, &in_currency("Limite mensal"), |ui| {
-                    focus_if(text_input(ui, &mut f.budget, "Sem limite", 42.0), focus && f.focus_limit)
+                labeled(ui, &in_currency(t!("Monthly limit")), |ui| {
+                    focus_if(text_input(ui, &mut f.budget, t!("No limit"), 42.0), focus && f.focus_limit)
                 });
                 ui.add_space(8.0);
                 let p = pal(ui);
                 if f.leftover == 0 || f.reset {
-                    ui.add(egui::Label::new(rt(HOW_IT_CARRIES, 12.0, 450.0, p.sub)).wrap());
+                    ui.add(egui::Label::new(rt(tr(HOW_IT_CARRIES), 12.0, 450.0, p.sub)).wrap());
                 } else {
                     ui.horizontal(|ui| {
-                        let t = if f.leftover > 0 { "Sobraram dos meses anteriores" } else { "Passaram nos meses anteriores" };
-                        ui.label(rt(format!("{t}: {}", format_money(f.leftover.abs())), 12.5, 520.0, if f.leftover > 0 { p.good } else { p.bad }));
+                        let amount = format_money(f.leftover.abs());
+                        let t = if f.leftover > 0 { t!("{amount} left over from before", amount = amount) } else { t!("{amount} overspent before", amount = amount) };
+                        ui.label(rt(t, 12.5, 520.0, if f.leftover > 0 { p.good } else { p.bad }));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            f.reset = ActionButton::new(Btn::Link, "Zerar").font(12.5).h(24.0).show(ui).on_hover_text("Começa a contar de novo neste mês").clicked();
+                            f.reset = ActionButton::new(Btn::Link, t!("Reset")).font(12.5).h(24.0).show(ui).on_hover_text(t!("Starts counting again this month")).clicked();
                         });
                     });
                 }
             }
             error_line(ui, &f.error);
-            let label = if f.editing.is_some() { "Salvar alterações" } else { "Criar categoria" };
+            let label = if f.editing.is_some() { t!("Save changes") } else { t!("Create category") };
             modal_footer(ui, label, Btn::Primary, false)
         });
         finish(close, res, ctx)
@@ -887,8 +889,8 @@ impl FinApp {
             .categories
             .iter()
             .any(|c| Some(c.id) != f.editing && c.kind == f.kind && without_accents(&c.name) == without_accents(&name));
-        if name.is_empty() || without_accents(&name).starts_with("sem categoria") || taken {
-            f.error = Some("Escolha um nome diferente para a categoria.".into());
+        if name.is_empty() || is_translation(&name, "No category") || taken {
+            f.error = Some(t!("Choose a different name for the category.").into());
             return false;
         }
         let budget = if f.kind == Kind::Income || f.budget.trim().is_empty() {
@@ -897,7 +899,7 @@ impl FinApp {
             match parse_money(&f.budget) {
                 Some(v) if v >= 0 => v,
                 _ => {
-                    f.error = Some("Use um limite positivo ou deixe em branco.".into());
+                    f.error = Some(t!("Use a positive limit or leave it empty.").into());
                     return false;
                 }
             }
@@ -921,7 +923,7 @@ impl FinApp {
         self.cat_search.clear();
         self.cat_tab = if f.kind == Kind::Income { 2 } else if budget > 0 { 0 } else { 1 };
         self.cat_page = 0;
-        self.set_status(format!("Categoria \"{name}\" salva."), false);
+        self.set_status(t!("Category “{name}” saved.", name = name), false);
         self.dirty = true;
         true
     }
@@ -929,8 +931,8 @@ impl FinApp {
     fn limits_dialog(&self, ctx: &egui::Context, f: &mut LimitsForm, focus: bool, tight: bool) -> Out {
         let max_h = (self.lay.h - 260.0).max(200.0);
         let h = if self.lay.h <= 755.0 { 32.0 } else { 42.0 };
-        let (close, res) = modal(ctx, "dlg_limits", "Ajustar limites", 500.0, tight, |ui| {
-            ui.add(egui::Label::new(rt(format!("Em branco, a categoria fica sem limite. {HOW_IT_CARRIES}"), 12.0, 450.0, pal(ui).sub)).wrap());
+        let (close, res) = modal(ctx, "dlg_limits", t!("Adjust limits"), 500.0, tight, |ui| {
+            ui.add(egui::Label::new(rt(format!("{} {}", t!("When empty, the category has no limit."), tr(HOW_IT_CARRIES)), 12.0, 450.0, pal(ui).sub)).wrap());
             ui.add_space(12.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 let gap = if h < 40.0 { 8.0 } else { 14.0 };
@@ -946,12 +948,12 @@ impl FinApp {
                         14.0,
                         |ui| {
                             labeled(ui, &in_currency(&a.1), |ui| {
-                                focus_if(text_input(ui, &mut a.2, "Sem limite", h), std::mem::take(&mut first))
+                                focus_if(text_input(ui, &mut a.2, t!("No limit"), h), std::mem::take(&mut first))
                             })
                         },
                         |ui| {
                             if let Some(b) = b {
-                                labeled(ui, &in_currency(&b.1), |ui| text_input(ui, &mut b.2, "Sem limite", h));
+                                labeled(ui, &in_currency(&b.1), |ui| text_input(ui, &mut b.2, t!("No limit"), h));
                             }
                         },
                     );
@@ -959,7 +961,7 @@ impl FinApp {
                 }
             });
             error_line(ui, &f.error);
-            modal_footer(ui, "Salvar limites", Btn::Primary, tight)
+            modal_footer(ui, t!("Save limits"), Btn::Primary, tight)
         });
         finish(close, res, ctx)
     }
@@ -969,7 +971,7 @@ impl FinApp {
         for (id, _, v) in &f.rows {
             let cents = if v.trim().is_empty() { Some(0) } else { parse_money(v).filter(|c| *c >= 0) };
             let Some(c) = cents else {
-                f.error = Some("Use um valor positivo ou deixe em branco.".into());
+                f.error = Some(t!("Use a positive amount or leave it empty.").into());
                 return false;
             };
             values.push((*id, c));
@@ -978,7 +980,7 @@ impl FinApp {
             self.data.set_limit(id, c, Self::current_month());
         }
         self.cat_page = 0;
-        self.set_status("Limites atualizados.", false);
+        self.set_status(t!("Limits updated."), false);
         self.dirty = true;
         true
     }
@@ -1000,40 +1002,40 @@ impl FinApp {
         let (what, extra) = match c {
             Confirm::DeleteTx(id) => match self.data.transactions.iter().find(|t| t.id == id) {
                 Some(t) => (
-                    format!("\"{}\"", t.description),
-                    format!("{} de {}. O saldo volta a ser como antes. ", money_text(t.signed()), format_date(t.date)),
+                    t!("Delete “{name}”?", name = t.description),
+                    format!("{} · {}. {} ", money_text(t.signed()), format_date(t.date), t!("The balance goes back to what it was.")),
                 ),
                 None => return Out::Close,
             },
             Confirm::DeleteCat(id) => {
                 let n = self.data.transactions.iter().filter(|t| t.category_id == Some(id)).count();
-                let extra = if n > 0 { format!("Os {n} lançamentos dela ficarão sem categoria. ") } else { String::new() };
-                (self.data.category_name(Some(id)), extra)
+                let extra = if n > 0 { tn!(n, "{n} transaction will have no category.", "{n} transactions will have no category.") + " " } else { String::new() };
+                (t!("Delete the category {name}?", name = self.data.category_name(Some(id))), extra)
             }
             Confirm::DeleteTransfer(id) => match self.data.transfers.iter().find(|t| t.id == id) {
                 Some(t) => (
-                    t.kind_label().to_lowercase(),
-                    format!("{} de {}. Os saldos voltam a ser como antes dela. ", format_money(t.amount_cents), format_date(t.date)),
+                    t!("Delete “{name}”?", name = t.name()),
+                    format!("{} · {}. {} ", format_money(t.amount_cents), format_date(t.date), t!("The balance goes back to what it was.")),
                 ),
                 None => return Out::Close,
             },
-            Confirm::DeleteAccount(id) => (format!("a conta {}", self.data.account_name(Some(id))), String::new()),
+            Confirm::DeleteAccount(id) => (t!("Delete the account {name}?", name = self.data.account_name(Some(id))), String::new()),
         };
         let (close, res) = modal(ctx, "dlg_confirm", "", 408.0, false, |ui| {
             let p = pal(ui);
             tile(ui, Icon::Trash2, TileKind::Bad, 32.0);
             ui.add_space(16.0);
-            ui.add(egui::Label::new(rt(format!("Excluir {what}?"), 21.0, 630.0, p.ink).extra_letter_spacing(-0.65)).wrap());
+            ui.add(egui::Label::new(rt(what, 21.0, 630.0, p.ink).extra_letter_spacing(-0.65)).wrap());
             ui.add_space(10.0);
-            ui.add(egui::Label::new(rt(format!("{extra}Esta ação não pode ser desfeita."), 13.0, 420.0, p.text)).wrap());
+            ui.add(egui::Label::new(rt(format!("{extra}{}", t!("This cannot be undone.")), 13.0, 420.0, p.text)).wrap());
             ui.add_space(16.0);
             let mut cancel = false;
             let mut ok = false;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ActionButton::new(Btn::Danger, "Excluir").show(ui).clicked() {
+                if ActionButton::new(Btn::Danger, t!("Delete")).show(ui).clicked() {
                     ok = true;
                 }
-                if ActionButton::new(Btn::Default, "Cancelar").show(ui).clicked() {
+                if ActionButton::new(Btn::Default, t!("Cancel")).show(ui).clicked() {
                     cancel = true;
                 }
             });
@@ -1052,7 +1054,7 @@ impl FinApp {
         match c {
             Confirm::DeleteTx(id) => {
                 self.data.transactions.retain(|t| t.id != id);
-                self.set_status("Lançamento excluído.", false);
+                self.set_status(t!("Transaction deleted."), false);
             }
             Confirm::DeleteCat(id) => {
                 self.data.categories.retain(|c| c.id != id);
@@ -1062,11 +1064,11 @@ impl FinApp {
                 if self.filter_cat == Some(Some(id)) {
                     self.filter_cat = None;
                 }
-                self.set_status("Categoria excluída.", false);
+                self.set_status(t!("Category deleted."), false);
             }
             Confirm::DeleteTransfer(id) => {
                 self.data.transfers.retain(|t| t.id != id);
-                self.set_status("Movimentação excluída.", false);
+                self.set_status(t!("Movement deleted."), false);
             }
             Confirm::DeleteAccount(id) => {
                 // only offered for accounts without movements
@@ -1082,7 +1084,7 @@ impl FinApp {
                 if self.sel_account.is_none() {
                     self.sel_account = self.data.default_account();
                 }
-                self.set_status("Conta excluída.", false);
+                self.set_status(t!("Account deleted."), false);
             }
         }
         self.dirty = true;

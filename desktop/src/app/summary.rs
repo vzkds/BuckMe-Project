@@ -59,10 +59,6 @@ pub struct Phrase {
     pub batch: Batch,
 }
 
-fn month_title(ym: YearMonth) -> String {
-    MONTHS[(ym.1 - 1) as usize].to_lowercase()
-}
-
 impl Summary {
     pub fn from(data: &Data, month: YearMonth, today: NaiveDate) -> Self {
         let current = (today.year(), today.month());
@@ -102,12 +98,12 @@ impl Summary {
     }
 
     pub fn title(&self) -> String {
-        let m = month_title(self.month);
+        let month = month_in_text(self.month.1);
         match self.month.cmp(&self.current) {
-            std::cmp::Ordering::Less if self.can_spend < 0 => format!("Passei do planejado em {m}"),
-            std::cmp::Ordering::Less => format!("Sobrou em {m}"),
-            std::cmp::Ordering::Equal => "Ainda posso gastar".into(),
-            std::cmp::Ordering::Greater => format!("Vou poder gastar em {m}"),
+            std::cmp::Ordering::Less if self.can_spend < 0 => t!("Over the plan in {month}", month = month),
+            std::cmp::Ordering::Less => t!("Left over in {month}", month = month),
+            std::cmp::Ordering::Equal => t!("I can still spend").into(),
+            std::cmp::Ordering::Greater => t!("What I can spend in {month}", month = month),
         }
     }
 
@@ -122,28 +118,29 @@ impl Summary {
 
     pub fn explanation(&self) -> String {
         let base = match self.base {
-            Base::OwnLimits => "pelos seus limites",
-            Base::MonthPart => "do que entrou no mês",
-            Base::Cash => "com o dinheiro que você tem",
+            Base::OwnLimits => t!("from your limits"),
+            Base::MonthPart => t!("from what came in this month"),
+            Base::Cash => t!("from the money you have"),
         };
         if self.month < self.current {
-            return format!("{}{}", base[..1].to_uppercase(), &base[1..]);
+            return i18n::capitalized(base);
         }
         if self.month > self.current {
-            return if self.base == Base::MonthPart { "Defina limites para planejar este mês".into() } else { "Previsão, pelos seus limites".into() };
+            return if self.base == Base::MonthPart { t!("Set limits to plan this month") } else { t!("A forecast, from your limits") }.into();
         }
         if self.can_spend > 0 {
-            let day = last_day(self.month).day();
-            return match self.days {
-                1 => format!("Último dia do mês, {base}"),
-                n => format!("{} por dia até o dia {day}, {base}", format_money(self.can_spend / n)),
+            let days = match self.days {
+                1 => t!("Last day of the month").into(),
+                n => t!("{amount} a day until {date}", amount = format_money(self.can_spend / n), date = format_day_month(last_day(self.month))),
             };
+            return format!("{days} · {base}");
         }
+        let amount = format_money(-self.can_spend);
         match (self.can_spend, self.base) {
-            (0, _) => "Segure os gastos até o mês acabar".into(),
-            (v, Base::OwnLimits) => format!("Você já passou {} dos seus limites", format_money(-v)),
-            (v, Base::MonthPart) => format!("Já saiu {} a mais do que entrou", format_money(-v)),
-            (v, Base::Cash) => format!("Faltam {} para pagar as contas do mês", format_money(-v)),
+            (0, _) => t!("Hold your spending until the month ends").into(),
+            (_, Base::OwnLimits) => t!("You are {amount} over your limits", amount = amount),
+            (_, Base::MonthPart) => t!("{amount} more went out than came in", amount = amount),
+            (_, Base::Cash) => t!("{amount} missing to pay the bills of the month", amount = amount),
         }
     }
 
@@ -153,52 +150,58 @@ impl Summary {
         let mut says = |tone_name, title: String, banknote: String, batch| v.push(Phrase { tone_name, title, banknote, batch });
         let in_current = self.month == self.current;
         let past = self.month < self.current;
-        let next = month_title(add_months(self.month, 1));
+        let month = month_in_text(self.month.1);
+        let next = month_in_text(add_months(self.month, 1).1);
 
         if in_current && self.is_overdue > 0 {
-            says(Tone::Bad, "Tem conta atrasada".into(), format!("{} já venceram e não foram pagos.", format_money(self.is_overdue)), Batch::Bills);
+            says(Tone::Bad, t!("You have an overdue bill").into(), t!("{amount} is past due and was not paid.", amount = format_money(self.is_overdue)), Batch::Bills);
         }
         let exceeded: Vec<&Limit> = self.limits.iter().filter(|l| l.status() == Status::Exceeded).collect();
         // the one that exceeded by the most money
         if let Some(l) = exceeded.iter().min_by_key(|l| l.left_over()) {
-            let rest = match exceeded.len() {
-                1 => String::new(),
-                2 => " Mais uma também passou.".into(),
-                n => format!(" Outras {} também passaram.", n - 1),
-            };
             let amount = format_money(-l.left_over());
-            let banknote = if rest.is_empty() { format!("{amount} a mais, que saem do limite de {next}.") } else { format!("{amount} a mais.{rest}") };
-            says(Tone::Bad, format!("{} passou do limite", l.name), banknote, Batch::CategoryName(Some(l.id)));
+            let banknote = match exceeded.len() - 1 {
+                0 => t!("{amount} over, taken from the {month} limit.", amount = amount, month = next),
+                n => tn!(n, "{amount} over. {n} other category also went over.", "{amount} over. {n} other categories also went over.", amount = amount),
+            };
+            says(Tone::Bad, t!("{name} went over the limit", name = l.name), banknote, Batch::CategoryName(Some(l.id)));
         }
         let balance = self.received - self.spent - self.missing;
-        let with_accounts = if self.missing > 0 { ", contando o que falta pagar" } else { "" };
         if self.received == 0 && self.spent + self.missing == 0 {
-            says(Tone::Neutral, format!("Nada lançado em {}", month_title(self.month)), "Clique para ver os lançamentos e começar.".into(), Batch::Transactions);
+            says(Tone::Neutral, t!("Nothing recorded in {month}", month = month), t!("Click to see the transactions and start.").into(), Batch::Transactions);
         } else if self.received == 0 {
-            says(Tone::Neutral, "Nenhuma receita lançada".into(), format!("Já saíram ou vão sair {}.", format_money(self.spent + self.missing)), Batch::Transactions);
-        } else if balance < 0 {
-            says(Tone::Bad, "Saiu mais do que entrou".into(), format!("{} a mais{with_accounts}.", format_money(-balance)), Batch::Transactions);
+            let banknote = t!("{amount} went out or will go out.", amount = format_money(self.spent + self.missing));
+            says(Tone::Neutral, t!("No income recorded").into(), banknote, Batch::Transactions);
         } else {
-            let title = if past { "O mês fechou no azul" } else { "Você está no azul" };
-            says(Tone::Fine, title.into(), format!("Entraram {} a mais do que saiu{with_accounts}.", format_money(balance)), Batch::Transactions);
+            let amount = format_money(balance.abs());
+            let (tone, title, banknote) = match (balance < 0, self.missing > 0) {
+                (true, true) => (Tone::Bad, t!("More went out than came in"), t!("{amount} more, counting the unpaid bills.", amount = amount)),
+                (true, false) => (Tone::Bad, t!("More went out than came in"), t!("{amount} more.", amount = amount)),
+                (false, unpaid) => (
+                    Tone::Fine,
+                    if past { t!("The month ended in the black") } else { t!("You are in the black") },
+                    if unpaid { t!("{amount} more came in than goes out, counting the unpaid bills.", amount = amount) } else { t!("{amount} more came in than went out.", amount = amount) },
+                ),
+            };
+            says(tone, title.into(), banknote, Batch::Transactions);
         }
         if self.limits.is_empty() {
-            says(Tone::Neutral, "Defina seus limites".into(), "Diga quanto quer gastar em cada coisa e eu acompanho.".into(), Batch::OwnLimits);
+            says(Tone::Neutral, t!("Set your limits").into(), t!("Say how much you want to spend on each thing and I keep an eye on it.").into(), Batch::OwnLimits);
         }
         if in_current {
             // using exactly the limit, as with rent, needs no warning
             if let Some(l) = self.limits.iter().find(|l| l.status() == Status::Safe && l.left_over() > 0) {
-                let banknote = format!("Restam só {} neste mês.", format_money(l.left_over()));
-                says(Tone::Safe, format!("Vá com calma: {}", l.name), banknote, Batch::CategoryName(Some(l.id)));
+                let banknote = t!("Only {amount} left this month.", amount = format_money(l.left_over()));
+                says(Tone::Safe, t!("Easy now: {name}", name = l.name), banknote, Batch::CategoryName(Some(l.id)));
             }
         }
         let leftover: i64 = self.limits.iter().map(|l| l.leftover).sum();
         if leftover > 0 && !past {
-            says(Tone::Fine, format!("Sobraram {} de antes", format_money(leftover)), format!("Já estão somados nos limites de {}.", month_title(self.month)), Batch::OwnLimits);
+            says(Tone::Fine, t!("{amount} left over from before", amount = format_money(leftover)), t!("Already added to the {month} limits.", month = month), Batch::OwnLimits);
         }
         if let Some((id, name, amount)) = &self.max {
             let pct = (*amount as f64 / (self.spent + self.missing).max(1) as f64 * 100.0).round();
-            says(Tone::Neutral, format!("{name} foi o que mais pesou"), format!("{}, ou {pct:.0}% de tudo o que saiu.", format_money(*amount)), Batch::CategoryName(*id));
+            says(Tone::Neutral, t!("{name} weighed the most", name = name), t!("{amount}, or {percent}% of all that went out.", amount = format_money(*amount), percent = pct), Batch::CategoryName(*id));
         }
         v
     }
@@ -234,19 +237,19 @@ mod tests {
         let mut d = Data::with_defaults();
         let today = day(4, 21); // 10 days left
         let r = Summary::from(&d, (2027, 4), today);
-        assert!(r.can_spend == 0 && r.phrases()[0].title == "Nada lançado em abril");
+        assert!(r.can_spend == 0 && r.phrases()[0].title == "Nothing recorded in April");
 
         // without limits: what came in minus what went out
         add_entry(&mut d, Kind::Income, None, day(4, 1), 5000_00, false);
         add_entry(&mut d, Kind::Expense, None, day(4, 2), 1000_00, false);
         let r = Summary::from(&d, (2027, 4), today);
         assert_eq!((r.can_spend, r.base, r.days), (4000_00, Base::MonthPart, 10));
-        assert_eq!(r.explanation(), "R$ 400,00 por dia até o dia 30, do que entrou no mês");
+        assert_eq!(r.explanation(), "R$400.00 a day until 04/30 · from what came in this month");
         assert!(r.phrases().iter().any(|f| f.batch == Batch::OwnLimits));
 
         // with limits: what is left in them, with the leftover from March
-        let groceries = d.find_category("Mercado", Kind::Expense);
-        let leisure = d.find_category("Lazer", Kind::Expense);
+        let groceries = d.find_category("Groceries", Kind::Expense);
+        let leisure = d.find_category("Leisure", Kind::Expense);
         d.set_limit(groceries.unwrap(), 1000_00, (2027, 3));
         d.set_limit(leisure.unwrap(), 200_00, (2027, 4));
         add_entry(&mut d, Kind::Expense, groceries, day(3, 5), 700_00, false);
@@ -254,11 +257,11 @@ mod tests {
         add_entry(&mut d, Kind::Expense, leisure, day(4, 6), 250_00, false);
         let r = Summary::from(&d, (2027, 4), today);
         assert_eq!((r.can_spend, r.base), (800_00 - 50_00, Base::OwnLimits));
-        assert_eq!(r.limits[0].name, "Lazer", "quem passou vem primeiro");
+        assert_eq!(r.limits[0].name, "Leisure", "the exceeded one comes first");
         let f = r.phrases();
-        assert_eq!((f[0].title.as_str(), f[0].tone_name), ("Lazer passou do limite", Tone::Bad));
-        assert_eq!(f[0].banknote, "R$ 50,00 a mais, que saem do limite de maio.");
-        assert!(f.iter().any(|f| f.title == "Sobraram R$ 300,00 de antes"));
+        assert_eq!((f[0].title.as_str(), f[0].tone_name), ("Leisure went over the limit", Tone::Bad));
+        assert_eq!(f[0].banknote, "R$50.00 over, taken from the May limit.");
+        assert!(f.iter().any(|f| f.title == "R$300.00 left over from before"));
 
         // an overdue bill comes before everything, and a big bill holds back what can be spent
         add_entry(&mut d, Kind::Expense, None, day(4, 10), 2400_00, true);
@@ -269,14 +272,14 @@ mod tests {
 
         add_entry(&mut d, Kind::Expense, None, day(4, 25), 500_00, true);
         let r = Summary::from(&d, (2027, 4), today);
-        assert_eq!((r.amount(), r.explanation().as_str()), (0, "Faltam R$ 350,00 para pagar as contas do mês"));
+        assert_eq!((r.amount(), r.explanation().as_str()), (0, "R$350.00 missing to pay the bills of the month"));
 
         // other months
         let r = Summary::from(&d, (2027, 3), today);
         // 300 from groceries plus the leisure limit, which had no spending in March yet
-        assert_eq!((r.title().as_str(), r.amount(), r.explanation().as_str()), ("Sobrou em março", 500_00, "Pelos seus limites"));
+        assert_eq!((r.title().as_str(), r.amount(), r.explanation().as_str()), ("Left over in March", 500_00, "From your limits"));
         let r = Summary::from(&d, (2027, 5), today);
-        assert_eq!((r.title().as_str(), r.amount()), ("Vou poder gastar em maio", 1800_00 + 150_00));
+        assert_eq!((r.title().as_str(), r.amount()), ("What I can spend in May", 1800_00 + 150_00));
         for m in 1..=12 {
             let r = Summary::from(&d, (2027, m), today);
             assert!(!r.phrases().is_empty() && !r.explanation().is_empty());

@@ -3,7 +3,7 @@
 use super::*;
 use super::summary::{Batch, Summary, Tone};
 use crate::charts::{self, Slice};
-use crate::model::Status;
+use crate::model::{payment_name, Status};
 use std::collections::HashMap;
 
 /// Color of each status: text and ring (or bar).
@@ -32,7 +32,7 @@ impl FinApp {
 
         ui.add_space(g);
         let font = if l.w < 1140.0 { 13.0 } else { 14.0 };
-        if let Some(i) = underline_tabs(ui, &["Limites", "Gráficos", "Maiores gastos"], self.dashboard_tab, tabs_h, font) {
+        if let Some(i) = underline_tabs(ui, &[t!("Limits"), t!("Charts"), t!("Biggest expenses")], self.dashboard_tab, tabs_h, font) {
             if i != self.dashboard_tab {
                 let dir = if i > self.dashboard_tab { 1.0 } else { -1.0 };
                 self.transition.start(vec2(dir, 0.0), Rect::everything_below(ui.cursor().top()));
@@ -69,9 +69,9 @@ impl FinApp {
         c.label(rt(r.title(), 15.0, 560.0, HERO_TEXT));
 
         // below, where the number comes from
-        let mut numbers = vec![("Recebi", r.received), ("Gastei", r.spent), ("Falta pagar", r.missing)];
+        let mut numbers = vec![(t!("Received"), r.received), (t!("Spent"), r.spent), (t!("To pay"), r.missing)];
         if l.w >= 1140.0 {
-            numbers.push(("Tenho hoje", r.i_have));
+            numbers.push((t!("I have today"), r.i_have));
         }
         let mut x = i.left();
         let step = i.width() / numbers.len() as f32;
@@ -102,7 +102,7 @@ impl FinApp {
         let l = self.lay;
         card(ui, rect);
         let i = rect.shrink2(if l.short() { vec2(14.0, 14.0) } else { vec2(18.0, 18.0) });
-        text_at(ui, pos2(i.left() + 8.0, i.top()), egui::Align2::LEFT_TOP, format!("{} em resumo", MONTHS[(self.month.1 - 1) as usize]), 15.0, 600.0, p.ink);
+        text_at(ui, pos2(i.left() + 8.0, i.top()), egui::Align2::LEFT_TOP, t!("{month} in short", month = month_name(self.month.1)), 15.0, 600.0, p.ink);
 
         let area = Rect::from_min_max(pos2(i.left(), i.top() + 28.0), i.max);
         let phrases = r.phrases();
@@ -193,16 +193,16 @@ impl FinApp {
         card(ui, rect);
         let i = rect.shrink2(pad);
         let head = Rect::from_min_size(i.min, vec2(i.width(), 28.0));
-        text_at(ui, head.left_center(), egui::Align2::LEFT_CENTER, if r.month < r.current { "Como ficou cada limite" } else { "Quanto posso gastar em cada coisa" }, 17.0, 640.0, p.ink);
+        text_at(ui, head.left_center(), egui::Align2::LEFT_CENTER, if r.month < r.current { t!("How each limit ended") } else { t!("How much I can spend on each thing") }, 17.0, 640.0, p.ink);
         let mut b = child(ui, head, Layout::right_to_left(Align::Center));
-        let mut adjust = !r.limits.is_empty() && ActionButton::new(Btn::Link, "Ajustar limites").icon(Icon::SlidersHorizontal).show(&mut b).clicked();
+        let mut adjust = !r.limits.is_empty() && ActionButton::new(Btn::Link, t!("Adjust limits")).icon(Icon::SlidersHorizontal).show(&mut b).clicked();
 
         if r.limits.is_empty() {
             let c = pos2(i.center().x, (head.bottom() + i.bottom()) / 2.0);
-            text_at(ui, pos2(c.x, c.y - 26.0), egui::Align2::CENTER_BOTTOM, "Escolha quanto quer gastar por mês em cada categoria.", 14.0, 520.0, p.text);
-            text_at(ui, pos2(c.x, c.y - 4.0), egui::Align2::CENTER_BOTTOM, "O que sobrar em um mês passa para o próximo.", 13.0, 450.0, p.sub);
+            text_at(ui, pos2(c.x, c.y - 26.0), egui::Align2::CENTER_BOTTOM, t!("Choose how much you want to spend per month in each category."), 14.0, 520.0, p.text);
+            text_at(ui, pos2(c.x, c.y - 4.0), egui::Align2::CENTER_BOTTOM, t!("What is left in one month goes to the next."), 13.0, 450.0, p.sub);
             let mut b = child(ui, Rect::from_center_size(pos2(c.x, c.y + 30.0), vec2(170.0, 38.0)), Layout::left_to_right(Align::Center));
-            adjust |= ActionButton::new(Btn::Primary, "Definir limites").icon(Icon::Plus).w(170.0).h(38.0).show(&mut b).clicked();
+            adjust |= ActionButton::new(Btn::Primary, t!("Set limits")).icon(Icon::Plus).w(170.0).h(38.0).show(&mut b).clicked();
         }
 
         let mut goto = None;
@@ -219,11 +219,11 @@ impl FinApp {
             let left_over = lim.left_over();
             let (color, full) = colors(&p, lim.status());
             let state = match lim.status() {
-                Status::Exceeded => "passou",
-                Status::Safe if left_over == 0 => "acabou",
-                _ if r.month < r.current => "sobrou",
-                Status::Safe => "só restam",
-                Status::CanSpend => "pode gastar",
+                Status::Exceeded => t!("over the limit"),
+                Status::Safe if left_over == 0 => t!("all used"),
+                _ if r.month < r.current => t!("left over"),
+                Status::Safe => t!("almost out"),
+                Status::CanSpend => t!("can spend"),
             };
             let resp = ui.interact(q, ui.scope_id().with(("limit", lim.id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {state} {}", lim.name, format_money(left_over.abs()))));
@@ -261,23 +261,24 @@ impl FinApp {
             let x = (c.x - w / 2.0).max(q.left() + 6.0);
             ui.painter().circle_filled(pos2(x + 4.0, y + name.size().y / 2.0), 4.0, color32(lim.color));
             ui.painter().with_clip_rect(q.shrink2(vec2(4.0, 0.0))).galley(pos2(x + 15.0, y), name, p.ink);
-            let spent = format!("{} de {}", whole_money_text(lim.spent), whole_money_text(lim.total()));
+            let spent = t!("{value} of {total}", value = whole_money_text(lim.spent), total = whole_money_text(lim.total()));
             text_at(ui, pos2(c.x, y + 19.0), egui::Align2::CENTER_TOP, spent, 12.0, 460.0, p.sub);
 
             if resp.clicked() {
                 goto = Some(lim.id);
             }
             resp.on_hover_ui(|ui| {
-                ui.label(rt(format!("Gastei {} de {}", format_money(lim.spent), format_money(lim.total())), 13.0, 600.0, p.ink));
+                ui.label(rt(t!("Spent {value} of {total}", value = format_money(lim.spent), total = format_money(lim.total())), 13.0, 600.0, p.ink));
                 if lim.leftover != 0 {
-                    let (t, c) = if lim.leftover > 0 { ("sobraram de antes", p.good) } else { ("passaram antes", p.bad) };
-                    ui.label(rt(format!("Limite do mês: {}", format_money(lim.monthly)), 12.0, 450.0, p.sub));
-                    ui.label(rt(format!("{} que {t}", signed_money_text(lim.leftover)), 12.0, 560.0, c));
+                    let amount = format_money(lim.leftover.abs());
+                    let (t, c) = if lim.leftover > 0 { (t!("{amount} left over from before", amount = amount), p.good) } else { (t!("{amount} overspent before", amount = amount), p.bad) };
+                    ui.label(rt(t!("Monthly limit: {amount}", amount = format_money(lim.monthly)), 12.0, 450.0, p.sub));
+                    ui.label(rt(t, 12.0, 560.0, c));
                 }
             });
         }
         if footer > 0.0 {
-            let t = format!("Em categorias sem limite saíram {} neste mês.", format_money(outside));
+            let t = t!("{amount} went to categories without a limit this month.", amount = format_money(outside));
             text_at(ui, i.left_bottom(), egui::Align2::LEFT_BOTTOM, t, 12.0, 450.0, p.sub);
         }
         if adjust {
@@ -312,15 +313,15 @@ impl FinApp {
         card(ui, rect);
         let inner = self.chart_inner(rect);
         let mut view = false;
-        self.chart_head(ui, inner, "Para onde foi o dinheiro", |ui| {
-            view = ActionButton::new(Btn::Link, "Ver despesas").icon(Icon::ChevronRight).show(ui).clicked();
+        self.chart_head(ui, inner, t!("Where the money went"), |ui| {
+            view = ActionButton::new(Btn::Link, t!("See expenses")).icon(Icon::ChevronRight).show(ui).clicked();
         });
         if view {
             self.go_to_transactions(Some(Kind::Expense), None);
         }
         let body = Rect::from_min_max(pos2(inner.left(), inner.top() + 36.0), inner.max);
         if exp == 0 {
-            text_at(ui, body.center(), egui::Align2::CENTER_CENTER, "Nenhuma despesa neste mês.", 13.0, 450.0, p.sub);
+            text_at(ui, body.center(), egui::Align2::CENTER_CENTER, t!("No expenses this month."), 13.0, 450.0, p.sub);
             return;
         }
         let by_cat = self.data.expenses_by_category(self.month);
@@ -345,7 +346,7 @@ impl FinApp {
             let resp = ui
                 .interact(r, ui.scope_id().with(("legend", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Ver os lançamentos desta categoria");
+                .on_hover_text(t!("See the transactions of this category"));
             if resp.hovered() {
                 ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), egui::CornerRadius::same(8), p.soft);
             }
@@ -371,15 +372,15 @@ impl FinApp {
         let l = self.lay;
         card(ui, rect);
         let inner = self.chart_inner(rect);
-        self.chart_head(ui, inner, "Receitas × despesas", |ui| {
-            ui.label(rt("Últimos 6 meses", 12.0, 450.0, p.sub));
+        self.chart_head(ui, inner, t!("Money in × money out"), |ui| {
+            ui.label(rt(t!("Last 6 months"), 12.0, 450.0, p.sub));
         });
         let history: Vec<(String, i64, i64)> = (0..6)
             .rev()
             .map(|i| {
                 let m = add_months(self.month, -i);
                 let (a, b) = self.data.month_totals(m);
-                (MONTHS_SHORT[(m.1 - 1) as usize].to_string(), a, b)
+                (month_short(m.1).to_string(), a, b)
             })
             .collect();
         let plot_top = inner.top() + 26.0 + if l.short() { 18.0 } else { l.vh(3.3).clamp(17.0, 40.0) };
@@ -393,15 +394,15 @@ impl FinApp {
         let mut a = child(ui, lr, Layout::left_to_right(Align::Center));
         a.spacing_mut().item_spacing.x = 6.0;
         dot(&mut a, p.green);
-        a.label(rt("Receitas", fs, 450.0, p.sub));
+        a.label(rt(t!("Money in"), fs, 450.0, p.sub));
         a.add_space(6.0);
         dot(&mut a, p.red);
-        a.label(rt("Despesas", fs, 450.0, p.sub));
+        a.label(rt(t!("Money out"), fs, 450.0, p.sub));
         let (ti, te) = history.iter().fold((0, 0), |acc, h| (acc.0 + h.1, acc.1 + h.2));
         let mut b = child(ui, lr, Layout::right_to_left(Align::Center));
         b.spacing_mut().item_spacing.x = 8.0;
         b.label(rt(signed_money_text(ti - te), fs, 650.0, if ti >= te { p.good } else { p.bad }));
-        b.label(rt("Saldo nos 6 meses", fs, 450.0, p.sub));
+        b.label(rt(t!("Balance of the 6 months"), fs, 450.0, p.sub));
     }
 
     // ------------------------------------------------------------------ top expenses
@@ -455,16 +456,16 @@ impl FinApp {
         let mut open = None;
         self.wide_frame(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            all = Self::wide_head(ui, "Maiores gastos do mês", "Ver todos");
+            all = Self::wide_head(ui, t!("Biggest expenses of the month"), t!("See all"));
             ui.add_space(12.0);
             if rows.is_empty() {
                 ui.add_space(30.0);
-                ui.vertical_centered(|ui| ui.label(rt("Nenhuma despesa neste mês.", 14.0, 450.0, p.sub)));
+                ui.vertical_centered(|ui| ui.label(rt(t!("No expenses this month."), 14.0, 450.0, p.sub)));
                 ui.add_space(30.0);
             }
             for (id, desc, color, date, v) in &rows {
                 let r = take_row(ui, 42.0);
-                let resp = row_as_button(ui, r, id, &format!("Abrir {desc}"));
+                let resp = row_as_button(ui, r, id, &t!("Open {name}", name = desc));
                 if resp.hovered() || resp.has_focus() {
                     ui.painter().rect_filled(r, egui::CornerRadius::ZERO, p.soft);
                 }
@@ -496,13 +497,13 @@ impl FinApp {
             .iter()
             .filter(|x| !x.0.is_empty())
             .max_by_key(|x| *x.1)
-            .map(|(p, _)| p.to_string())
+            .map(|(p, _)| payment_name(p).to_string())
             .unwrap_or_else(|| "—".into());
         let stats = [
-            ("Média por dia", format_money(exp / days.max(1) as i64)),
-            ("Dia de maior gasto", best_day),
-            ("Pagamento mais usado", best_pay),
-            ("Total de despesas", n_tx.to_string()),
+            (t!("Average per day"), format_money(exp / days.max(1) as i64)),
+            (t!("Day of highest spending"), best_day),
+            (t!("Most used payment"), best_pay),
+            (t!("Number of expenses"), n_tx.to_string()),
         ];
         ui.add_space(self.lay.gap());
         let r = take_row(ui, 78.0);

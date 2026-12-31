@@ -8,7 +8,7 @@ use crate::mood::Goals;
 use crate::model::{Account, Category, Data, Transaction, Transfer};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{fs, io};
 
 pub trait Line: Clone + PartialEq {
@@ -68,10 +68,10 @@ impl<T: Line> Delta<T> {
 
 #[derive(Debug, Clone)]
 pub struct DataDiff {
-    pub categories_page: Delta<Category>,
+    pub categories: Delta<Category>,
     pub accounts: Delta<Account>,
-    pub tx_count: Delta<Transaction>,
-    pub movements: Delta<Transfer>,
+    pub transactions: Delta<Transaction>,
+    pub transfers: Delta<Transfer>,
     /// The main currency, when it was changed.
     pub currency: Option<String>,
     /// The mascot goals, when they changed.
@@ -81,24 +81,24 @@ pub struct DataDiff {
 impl DataDiff {
     pub fn between(before: &Data, after: &Data) -> Self {
         DataDiff {
-            categories_page: Delta::between(&before.categories, &after.categories),
+            categories: Delta::between(&before.categories, &after.categories),
             accounts: Delta::between(&before.accounts, &after.accounts),
-            tx_count: Delta::between(&before.transactions, &after.transactions),
-            movements: Delta::between(&before.transfers, &after.transfers),
+            transactions: Delta::between(&before.transactions, &after.transactions),
+            transfers: Delta::between(&before.transfers, &after.transfers),
             currency: (before.currency != after.currency).then(|| after.currency.clone()),
             goals: (before.goals != after.goals).then_some(after.goals),
         }
     }
 
     pub fn empty(&self) -> bool {
-        self.categories_page.empty() && self.accounts.empty() && self.tx_count.empty() && self.movements.empty() && self.currency.is_none() && self.goals.is_none()
+        self.categories.empty() && self.accounts.empty() && self.transactions.empty() && self.transfers.empty() && self.currency.is_none() && self.goals.is_none()
     }
 
     pub fn apply(&self, d: &mut Data) {
-        self.categories_page.apply(&mut d.categories);
+        self.categories.apply(&mut d.categories);
         self.accounts.apply(&mut d.accounts);
-        self.tx_count.apply(&mut d.transactions);
-        self.movements.apply(&mut d.transfers);
+        self.transactions.apply(&mut d.transactions);
+        self.transfers.apply(&mut d.transfers);
         if let Some(m) = &self.currency {
             d.currency.clone_from(m);
         }
@@ -117,23 +117,19 @@ pub struct LocalCopy {
     pub base: Option<Data>,
     /// Identity of the database `base` came from.
     #[serde(default)]
-    #[serde(rename = "banco_id")]
     pub database_id: Option<String>,
     #[serde(default)]
-    #[serde(rename = "revisao")]
     pub revision: i64,
     /// The user chose to use only this PC.
     #[serde(default)]
-    #[serde(rename = "sem_banco")]
     pub local_only: bool,
     /// There are changes made offline: ask before sending them to the database.
     #[serde(default)]
-    #[serde(rename = "sem_rede")]
     pub offline: bool,
 }
 
 impl LocalCopy {
-    pub fn new_version(data: Data) -> Self {
+    pub fn new(data: Data) -> Self {
         LocalCopy { data, base: None, database_id: None, revision: 0, local_only: false, offline: false }
     }
 
@@ -146,8 +142,11 @@ impl LocalCopy {
 
     pub fn read(path: &Path) -> io::Result<LocalCopy> {
         let text = fs::read_to_string(path)?;
-        let mut c: LocalCopy = serde_json::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let mut c: LocalCopy = crate::legacy::read_local_copy(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         c.data.migrate();
+        if let Some(base) = &mut c.base {
+            base.migrate();
+        }
         Ok(c)
     }
 
@@ -163,14 +162,8 @@ impl LocalCopy {
     }
 }
 
-/// The local copy sits next to the old dados.json, which is no longer changed.
-pub fn local_copy_path(legacy_json: &Path) -> PathBuf {
-    let name = match legacy_json.file_stem().and_then(|s| s.to_str()) {
-        Some("dados") | None => "copia-local.json".to_string(),
-        Some(s) => format!("{s}-copia-local.json"),
-    };
-    legacy_json.with_file_name(name)
-}
+/// Name of the local copy, in the folder of the app.
+pub const LOCAL_COPY_FILE: &str = "local-copy.json";
 
 #[cfg(test)]
 mod tests {
@@ -194,7 +187,7 @@ mod tests {
         }
     }
 
-    fn com(txs: Vec<Transaction>) -> Data {
+    fn data_with(txs: Vec<Transaction>) -> Data {
         let mut d = Data::with_defaults();
         d.transactions = txs;
         d
@@ -203,10 +196,10 @@ mod tests {
     #[test]
     fn changes_made_during_upload_are_not_lost() {
         // sent to the database: 1 and 2. Meanwhile the user changes 1, deletes 2 and creates 3.
-        let sent = com(vec![tx(1, 100), tx(2, 200)]);
-        let now = com(vec![tx(1, 150), tx(3, 300)]);
+        let sent = data_with(vec![tx(1, 100), tx(2, 200)]);
+        let now = data_with(vec![tx(1, 150), tx(3, 300)]);
         // the database answers with the two sent and one more made on another device
-        let mut remote = com(vec![tx(1, 100), tx(2, 200), tx(9, 900)]);
+        let mut remote = data_with(vec![tx(1, 100), tx(2, 200), tx(9, 900)]);
         DataDiff::between(&sent, &now).apply(&mut remote);
         let mut v: Vec<_> = remote.transactions.iter().map(|t| (t.id, t.amount_cents)).collect();
         v.sort();
@@ -215,22 +208,22 @@ mod tests {
 
     #[test]
     fn deleted_on_another_device_stays_deleted() {
-        let base = com(vec![tx(1, 100)]);
-        let local = com(vec![tx(1, 150)]);
-        let mut remote = com(vec![]);
+        let base = data_with(vec![tx(1, 100)]);
+        let local = data_with(vec![tx(1, 150)]);
+        let mut remote = data_with(vec![]);
         DataDiff::between(&base, &local).apply(&mut remote);
         assert!(remote.transactions.is_empty());
     }
 
     #[test]
     fn no_change_means_nothing_pending() {
-        let d = com(vec![tx(1, 100)]);
-        let mut c = LocalCopy::new_version(d.clone());
-        assert!(c.pending(), "nunca sincronizado conta como pendente");
+        let d = data_with(vec![tx(1, 100)]);
+        let mut c = LocalCopy::new(d.clone());
+        assert!(c.pending(), "never synced counts as pending");
         c.base = Some(d);
         assert!(!c.pending());
         c.data.dark_mode = Some(true);
-        assert!(!c.pending(), "o tema é de cada aparelho");
+        assert!(!c.pending(), "each device has its own theme");
         c.data.transactions[0].amount_cents = 5;
         assert!(c.pending());
     }

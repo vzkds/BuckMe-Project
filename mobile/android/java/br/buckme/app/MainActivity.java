@@ -27,6 +27,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Locale;
 import org.json.JSONObject;
 
 /** A window with the screens of assets/ui. Nothing is loaded from the internet. */
@@ -41,7 +42,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        NativeCore.open(getFilesDir().getPath(), Vault.read(this));
+        NativeCore.open(getFilesDir().getPath(), Vault.read(this), Locale.getDefault().toLanguageTag());
 
         root = new FrameLayout(this);
         root.setOnApplyWindowInsetsListener((v, i) -> {
@@ -137,20 +138,26 @@ public final class MainActivity extends Activity {
         if (u == null) return;
         try {
             if (request == SAVE_FILE) {
-                if (textToSave == null) throw new IOException("Exporte de novo, por favor.");
+                if (textToSave == null) {
+                    // Android closed the app while the picker was open
+                    js("phoneSays('export_again')");
+                    return;
+                }
                 try (OutputStream o = getContentResolver().openOutputStream(u, "wt")) {
                     o.write(textToSave.getBytes(StandardCharsets.UTF_8));
                 }
                 textToSave = null;
-                js("notify('Arquivo salvo.')");
+                js("phoneSays('saved')");
             } else if (request == OPEN_FILE) {
-                js("onFileRead(" + JSONObject.quote(readFile(u)) + ",'')");
+                String text = readFile(u);
+                js(text == null ? "phoneSays('too_big')" : "onFileRead(" + JSONObject.quote(text) + ")");
             }
         } catch (Exception e) {
-            js("notify(" + JSONObject.quote("Não deu para usar esse arquivo. " + (e.getMessage() == null ? "" : e.getMessage())) + ",true)");
+            js("phoneSays('file_failed'," + JSONObject.quote(e.getMessage() == null ? "" : e.getMessage()) + ")");
         }
     }
 
+    /** Null when the file is too big. */
     private String readFile(Uri u) throws IOException {
         try (InputStream e = getContentResolver().openInputStream(u)) {
             ByteArrayOutputStream o = new ByteArrayOutputStream();
@@ -158,7 +165,7 @@ public final class MainActivity extends Activity {
             int n;
             while ((n = e.read(b)) > 0) {
                 o.write(b, 0, n);
-                if (o.size() > MAX_FILE_SIZE) throw new IOException("Ele é grande demais.");
+                if (o.size() > MAX_FILE_SIZE) return null;
             }
             return new String(o.toByteArray(), StandardCharsets.UTF_8);
         }
@@ -197,7 +204,7 @@ public final class MainActivity extends Activity {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception e) {
-                    js("notify('Este celular não tem um navegador.',true)");
+                    js("phoneSays('no_browser')");
                 }
             });
         }
@@ -221,7 +228,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE), request);
         } catch (Exception e) {
-            js("notify('Este celular não tem um app de arquivos.',true)");
+            js("phoneSays('no_files_app')");
         }
     }
 

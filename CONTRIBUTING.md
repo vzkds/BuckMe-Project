@@ -4,19 +4,30 @@ Thank you for helping. Every pull request is built and tested by GitHub Actions 
 
 ## Conventions
 
-- Code, comments, file names, documentation and commit messages are in English.
-- Text shown to the user is in Brazilian Portuguese, in short and simple sentences.
+- Everything in the repository is in English: code, comments, file names, database tables, documentation and commit messages.
+- Text shown to the user is written in English in the code, in short and simple sentences, and translated in [`core/locales/`](core/locales).
 - Commit messages start with a verb: `Add the Linux build`, `Fix the balance of a deleted account`.
 - One subject per pull request, with a test when the change touches a rule in `core/`.
 - Rules live in `core/`. The apps only draw and ask.
 
-### Names that stay in Portuguese
+## Languages
 
-The first versions were written in Portuguese, and the names they stored are still in people's files and databases. Renaming one would hide their data, so the code uses English names and `#[serde(rename = "...")]` keeps the stored ones:
+Each file in [`core/locales/`](core/locales) is one language, for the PC and the phone at once. `texts` maps the English text to the translation and `formats` says how that language writes dates, months and amounts. A better word is a one-line pull request.
 
-- the tables and columns of PostgreSQL (`contas`, `lancamentos`, `valor_centavos`...)
-- the keys of the data files, and the file names `copia-local.json`, `ajustes.json`, `cotacoes.json`, `dados.json` and `antes-de-*.json`
-- the entry `Cofrinho` in the Windows Credential Manager, and the names inside `Vault.java`
+**A new text** goes through a macro, so the tests can find it:
+
+| In Rust | In `mobile/ui/app.js` |
+| --- | --- |
+| `t!("Save")`, `t!("Paid {name}", name = x)` | `t('Save')`, `t('Paid {name}', { name: x })` |
+| `tn!(n, "{n} bill", "{n} bills")` | `tn(n, '{n} bill', '{n} bills')` |
+
+Then add it to every file in `core/locales/`. The tests fail if a language lacks a text, has one that nobody uses, or loses a `{value}`. Plurals are a list with as many forms as the language has: one in Japanese, three in Ukrainian.
+
+**A new language** takes three steps:
+
+1. Copy a file of `core/locales/`, name it with the code of the language (`ko.json`), and translate it.
+2. Add it to `FILES` in [`core/src/i18n.rs`](core/src/i18n.rs), and to the plural rules there if it needs its own.
+3. Open the app with `BUCKME_LANGUAGE=ko` and check that the longest texts fit. The font of the app covers the Latin, Greek and Cyrillic alphabets.
 
 ## Adding a platform
 

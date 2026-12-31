@@ -34,23 +34,28 @@ impl Choices {
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { source: Source::Everything, currency: "USD", amount: "100,00".into(), from: "USD", to: "BRL" }
+        Choices { source: Source::Everything, currency: "USD", amount: "100".into(), from: "USD", to: "BRL" }
     }
 }
 
-/// "de hoje às 18:41" or "de 26/12 às 17:59".
-fn time(when: i64) -> String {
+/// Says when the price is from: today at some time, or another day.
+fn market_price(when: i64) -> String {
     let Some(t) = chrono::DateTime::from_timestamp(when, 0).map(|t| t.with_timezone(&Local)) else { return String::new() };
-    let day = if t.date_naive() == Local::now().date_naive() { "de hoje".to_string() } else { t.format("de %d/%m").to_string() };
-    format!("{day} às {}", t.format("%H:%M"))
+    let time = t.format("%H:%M");
+    if t.date_naive() == Local::now().date_naive() {
+        t!("Market price today at {time}, without bank fees.", time = time)
+    } else {
+        t!("Market price on {date} at {time}, without bank fees.", date = format_day_month(t.date_naive()), time = time)
+    }
 }
 
 fn percent(v: f64) -> String {
-    format!("{}{}%", if v >= 0.005 { "+" } else { "" }, format!("{v:.2}").replace('.', ",").replace("-0,00", "0,00"))
+    let number = format!("{v:.2}").replace("-0.00", "0.00").replace('.', &i18n::formats().decimal.to_string());
+    format!("{}{number}%", if v >= 0.005 { "+" } else { "" })
 }
 
 fn currency_combo(ui: &mut Ui, id: &str, amount: &mut &'static str, h: f32) {
-    let name = |m: &Currency| format!("{} ({})", m.name, m.symbol);
+    let name = |m: &Currency| format!("{} ({})", m.title(), m.symbol());
     combo(ui, id, &currency(amount).map(name).unwrap_or_default(), h, |ui| {
         for m in &CURRENCIES {
             ui.selectable_value(amount, m.code, name(m));
@@ -97,7 +102,7 @@ impl FinApp {
         let bottom = rect.height() < 260.0;
         hero_card(ui, rect, true);
         let i = rect.shrink2(vec2(26.0, if bottom { 16.0 } else { 22.0 }));
-        let mut fonts = vec![(Source::Everything, "Todo o dinheiro".to_string()), (Source::Bank, "No banco".into()), (Source::CashHand, "Na mão".into())];
+        let mut fonts = vec![(Source::Everything, t!("All the money").to_string()), (Source::Bank, t!("In the bank").into()), (Source::CashHand, t!("In cash").into())];
         if let Source::BillLine(id) = self.choices.source {
             fonts.push((self.choices.source, self.data.account_name(Some(id))));
         }
@@ -127,18 +132,18 @@ impl FinApp {
         }
         let y = i.center().y - v.size().y * 0.5 - 2.0;
         let (x, base_y) = (i.right(), y + v.size().y);
-        text_at(ui, pos2(x, y - 2.0), Align2::RIGHT_BOTTOM, format!("Em {}", target.name.to_lowercase()), 14.0, 560.0, HERO_TEXT);
+        text_at(ui, pos2(x, y - 2.0), Align2::RIGHT_BOTTOM, target.title(), 14.0, 560.0, HERO_TEXT);
         ui.painter().galley(pos2(x - v.size().x, y), v, PURE_WHITE);
         let price = match cot.convert(1.0, target.code, base.code) {
-            Some(p) => format!("1 {} = {}", target.symbol, base.write_price(p)),
-            None if self.exchange.failed => "Sem conexão com as cotações".into(),
-            None => "Buscando a cotação".into(),
+            Some(p) => format!("1 {} = {}", target.symbol(), base.write_price(p)),
+            None if self.exchange.failed => t!("Could not reach the quotes").into(),
+            None => t!("Getting the quote").into(),
         };
         pill(ui, pos2(x, base_y + 2.0), Align2::RIGHT_TOP, Some(Icon::Coins), &price, PURE_WHITE);
 
-        let mut split_columns = vec![(format_money(cents), format!("Em {}", base.name.to_lowercase()))];
+        let mut split_columns = vec![(format_money(cents), base.title())];
         if let Some(d) = cot.change_pct(target.code, base.code) {
-            split_columns.push((percent(d), format!("{} no dia", target.name)));
+            split_columns.push((percent(d), t!("{currency} today", currency = target.title())));
         }
         let mut x = i.right();
         for (v, label) in split_columns {
@@ -153,30 +158,30 @@ impl FinApp {
         card(ui, rect);
         let mut c = top_down(ui, rect.shrink2(vec2(24.0, 16.0)));
         let head = take_row(&mut c, 32.0);
-        text_at(&c, pos2(head.left(), head.center().y), Align2::LEFT_CENTER, "Conversor", 17.0, 650.0, p.ink);
+        text_at(&c, pos2(head.left(), head.center().y), Align2::LEFT_CENTER, t!("Converter"), 17.0, 650.0, p.ink);
         let mut b = child(&mut c, head, Layout::right_to_left(Align::Center));
-        let swap = ActionButton::new(Btn::Link, "Inverter").icon(Icon::ArrowLeftRight).font(13.0).show(&mut b).clicked();
+        let swap = ActionButton::new(Btn::Link, t!("Swap")).icon(Icon::ArrowLeftRight).font(13.0).show(&mut b).clicked();
         c.spacing_mut().item_spacing.y = 6.0;
         let e = &mut self.choices;
         two(
             &mut c,
             14.0,
-            |ui| labeled(ui, "Valor", |ui| { text_input(ui, &mut e.amount, "0,00", 42.0); }),
-            |ui| labeled(ui, "De", |ui| currency_combo(ui, "converter_from", &mut e.from, 42.0)),
+            |ui| labeled(ui, t!("Amount"), |ui| { text_input(ui, &mut e.amount, "0,00", 42.0); }),
+            |ui| labeled(ui, t!("From"), |ui| currency_combo(ui, "converter_from", &mut e.from, 42.0)),
         );
         c.add_space(12.0);
         let amount = parse_decimal(&e.amount);
         let result = amount.and_then(|v| self.exchange.quotes.convert(v, e.from, e.to));
         let (text, color) = match (amount, result) {
-            (None, _) => ("Digite um valor".to_string(), p.sub),
-            (_, None) => ("Sem cotação agora".into(), p.sub),
+            (None, _) => (t!("Type an amount").to_string(), p.sub),
+            (_, None) => (t!("No quote right now").into(), p.sub),
             (_, Some(r)) => (currency(e.to).map(|m| m.write(r)).unwrap_or_default(), p.brand),
         };
         two(
             &mut c,
             14.0,
             |ui| {
-                labeled(ui, "Vale", |ui| {
+                labeled(ui, t!("Is worth"), |ui| {
                     let r = take_row(ui, 42.0);
                     ui.painter().rect_filled(r, CornerRadius::same(8), p.tint);
                     let g = galley(ui, text, if result.is_some() { 17.0 } else { 13.0 }, 660.0, color);
@@ -184,12 +189,12 @@ impl FinApp {
                     pt.galley(pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, color);
                 })
             },
-            |ui| labeled(ui, "Para", |ui| currency_combo(ui, "converter_to", &mut e.to, 42.0)),
+            |ui| labeled(ui, t!("To"), |ui| currency_combo(ui, "converter_to", &mut e.to, 42.0)),
         );
         if swap {
             // the result becomes the new amount, to go back and forth
             if let (Some(r), Some(m)) = (result, currency(e.to)) {
-                e.amount = m.write(r).trim_start_matches(m.symbol).trim().into();
+                e.amount = amount_for_field(m, r);
             }
             std::mem::swap(&mut e.from, &mut e.to);
         }
@@ -203,18 +208,18 @@ impl FinApp {
         let base = main_currency();
         let cents = self.money_of(self.choices.source);
         let head = take_row(&mut c, 32.0);
-        text_at(&c, pos2(head.left() + 4.0, head.center().y), Align2::LEFT_CENTER, "Em outras moedas", 17.0, 650.0, p.ink);
+        text_at(&c, pos2(head.left() + 4.0, head.center().y), Align2::LEFT_CENTER, t!("In other currencies"), 17.0, 650.0, p.ink);
         let mut b = child(&mut c, head, Layout::right_to_left(Align::Center));
         let fetching = self.exchange.fetching();
-        if icon_button_sized(&mut b, Icon::RefreshCw, "Atualizar cotações", false, !fetching, 32.0, 16.0).clicked() {
+        if icon_button_sized(&mut b, Icon::RefreshCw, t!("Update quotes"), false, !fetching, 32.0, 16.0).clicked() {
             self.exchange.refresh();
         }
         let age = self.exchange.age();
         let (state, color) = match age {
-            _ if fetching => ("Atualizando…".into(), p.sub),
-            Some(s) if self.exchange.failed => (format!("Sem conexão, atualizado {}", how_long_ago(s)), p.warn),
-            Some(s) => (format!("Atualizado {}", how_long_ago(s)), p.sub),
-            None if self.exchange.failed => ("Sem conexão".into(), p.warn),
+            _ if fetching => (t!("Updating…").into(), p.sub),
+            Some(s) if self.exchange.failed => (t!("Offline, updated {when}", when = how_long_ago(s)), p.warn),
+            Some(s) => (t!("Updated {when}", when = how_long_ago(s)), p.sub),
+            None if self.exchange.failed => (t!("Offline").into(), p.warn),
             None => (String::new(), p.sub),
         };
         b.add_space(2.0);
@@ -235,7 +240,7 @@ impl FinApp {
                 let r = Rect::from_min_max(r.min, pos2(r.right() - 8.0, r.bottom() - 4.0));
                 let sel = m.code == self.choices.currency;
                 let resp = ui.interact(r, ui.scope_id().with(m.code), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, m.name));
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, m.title()));
                 if sel || resp.hovered() {
                     ui.painter().rect_filled(r, CornerRadius::same(12), if sel { p.tint } else { p.soft });
                 }
@@ -248,13 +253,13 @@ impl FinApp {
 
         let cot = &self.exchange.quotes;
         let banknote = match (cot.when(self.choices.currency, base.code), self.exchange.failed) {
-            (Some(q), _) => format!("Preço do mercado {}, sem taxas de banco.", time(q)),
-            (None, true) => "Sem conexão. Tento de novo em um minuto.".into(),
-            (None, false) => "Buscando as cotações…".into(),
+            (Some(q), _) => market_price(q),
+            (None, true) => t!("Offline. I will try again in a minute.").into(),
+            (None, false) => t!("Getting the quotes…").into(),
         };
         hline(&c, pe.top(), pe.left(), pe.right());
         text_at(&c, pos2(pe.left() + 4.0, pe.bottom() - 17.0), Align2::LEFT_BOTTOM, banknote, 12.0, 480.0, p.sub);
-        let pace = format!("Atualiza sozinho a cada {} minutos.", self.exchange.minutes);
+        let pace = t!("Updates by itself every {n} minutes.", n = self.exchange.minutes);
         text_at(&c, pos2(pe.left() + 4.0, pe.bottom()), Align2::LEFT_BOTTOM, pace, 12.0, 480.0, p.sub);
     }
 
@@ -264,8 +269,8 @@ impl FinApp {
         let base = main_currency();
         let cot = &self.exchange.quotes;
         let y = r.center().y;
-        text_at(ui, pos2(r.left(), y - 1.0), Align2::LEFT_BOTTOM, m.name, 14.0, 600.0, p.ink);
-        let price = cot.convert(1.0, m.code, base.code).map(|v| format!("1 {} = {}", m.symbol, base.write_price(v)));
+        text_at(ui, pos2(r.left(), y - 1.0), Align2::LEFT_BOTTOM, m.title(), 14.0, 600.0, p.ink);
+        let price = cot.convert(1.0, m.code, base.code).map(|v| format!("1 {} = {}", m.symbol(), base.write_price(v)));
         text_at(ui, pos2(r.left(), y + 2.0), Align2::LEFT_TOP, price.unwrap_or_else(|| m.code.into()), 12.0, 480.0, p.sub);
         let amount = cot.convert(cents as f64 / 100.0, base.code, m.code).map_or("…".into(), |v| m.write(v));
         match cot.change_pct(m.code, base.code) {
@@ -295,12 +300,12 @@ impl FinApp {
             ui.set_width(270.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             let r = take_row(ui, 30.0);
-            text_at(ui, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, format!("{} hoje vale", format_money(cents)), 13.0, 560.0, p.sub);
+            text_at(ui, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, t!("{amount} is worth today", amount = format_money(cents)), 13.0, 560.0, p.sub);
             let mut choice = None;
             for m in SHORT_LABELS.into_iter().filter(|c| *c != main_currency().code).take(4).filter_map(currency) {
                 let r = take_row(ui, 50.0);
                 let resp = ui.interact(r, ui.scope_id().with(m.code), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, format!("Converter em {}", m.name.to_lowercase())));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, t!("Convert to {currency}", currency = m.name())));
                 if resp.hovered() {
                     ui.painter().rect_filled(r, CornerRadius::same(10), p.tint);
                 }
@@ -313,7 +318,7 @@ impl FinApp {
             let r = take_row(ui, 34.0);
             hline(ui, r.top(), r.left(), r.right());
             let mut c = child(ui, r.with_min_y(r.top() + 6.0), Layout::centered_and_justified(egui::Direction::LeftToRight));
-            if ActionButton::new(Btn::Link, "Ver mais moedas").font(13.0).h(26.0).show(&mut c).clicked() {
+            if ActionButton::new(Btn::Link, t!("See more currencies")).font(13.0).h(26.0).show(&mut c).clicked() {
                 choice = Some(self.choices.currency);
             }
             choice
@@ -328,37 +333,36 @@ impl FinApp {
 
     // ------------------------------------------------------------------ main currency
 
-    pub(super) fn currency_dialog(&self, ctx: &egui::Context, new_version: &mut &'static str) -> Out {
-        let (close, res) = modal(ctx, "dlg_currency", "Moeda principal", 460.0, false, |ui| {
+    pub(super) fn currency_dialog(&self, ctx: &egui::Context, chosen: &mut &'static str) -> Out {
+        let (close, res) = modal(ctx, "dlg_currency", t!("Main currency"), 460.0, false, |ui| {
             let p = pal(ui);
-            ui.add(egui::Label::new(rt("É a moeda em que o app escreve todos os valores, em todos os seus aparelhos.", 13.0, 420.0, p.text)).wrap());
+            ui.add(egui::Label::new(rt(t!("The currency the app writes every amount in, on all your devices."), 13.0, 420.0, p.text)).wrap());
             ui.add_space(14.0);
-            labeled(ui, "Moeda", |ui| {
-                let name = |m: &Currency| format!("{} ({})", m.name, m.symbol);
-                combo(ui, "main_currency", &currency(new_version).map(name).unwrap_or_default(), 42.0, |ui| {
+            labeled(ui, t!("Currency"), |ui| {
+                let name = |m: &Currency| format!("{} ({})", m.title(), m.symbol());
+                combo(ui, "main_currency", &currency(chosen).map(name).unwrap_or_default(), 42.0, |ui| {
                     for m in CURRENCIES.iter().filter(|m| m.can_be_main()) {
-                        ui.selectable_value(new_version, m.code, name(m));
+                        ui.selectable_value(chosen, m.code, name(m));
                     }
                 })
             });
             let has = !self.data.transactions.is_empty() || !self.data.transfers.is_empty();
-            if has && *new_version != main_currency().code {
+            if has && *chosen != main_currency().code {
                 ui.add_space(12.0);
-                let notice = format!(
-                    "Os valores já lançados não são convertidos: {} passa a ser {}. Para só ver quanto vale, use a página Câmbio.",
-                    format_money(10000),
-                    currency(new_version).map(|m| m.write(100.0)).unwrap_or_default(),
+                let notice = t!("Amounts already recorded are not converted: {before} becomes {after}. To only see what it is worth, use the Exchange page.",
+                    before = format_money(10000),
+                    after = currency(chosen).map(|m| m.write(100.0)).unwrap_or_default(),
                 );
                 ui.add(egui::Label::new(rt(notice, 12.5, 500.0, p.warn)).wrap());
             }
-            modal_footer(ui, "Usar esta moeda", Btn::Primary, false)
+            modal_footer(ui, t!("Use this currency"), Btn::Primary, false)
         });
         finish(close, res, ctx)
     }
 
-    pub(super) fn switch_main_currency(&mut self, new_version: &str) -> bool {
-        if self.data.currency != new_version {
-            self.data.currency = new_version.into();
+    pub(super) fn switch_main_currency(&mut self, chosen: &str) -> bool {
+        if self.data.currency != chosen {
+            self.data.currency = chosen.into();
             self.dirty = true;
         }
         true
@@ -371,11 +375,11 @@ mod tests {
 
     #[test]
     fn quote_texts() {
-        assert_eq!(percent(0.746), "+0,75%");
-        assert_eq!(percent(-0.58), "-0,58%");
-        assert_eq!(percent(-0.001), "0,00%");
-        assert!(time(Local::now().timestamp()).starts_with("de hoje às "));
+        assert_eq!(percent(0.746), "+0.75%");
+        assert_eq!(percent(-0.58), "-0.58%");
+        assert_eq!(percent(-0.001), "0.00%");
+        assert!(market_price(Local::now().timestamp()).starts_with("Market price today at "));
         // noon in UTC is still the same day here and on the build servers
-        assert!(time(12 * 3600).starts_with("de 01/01 às "));
+        assert!(market_price(12 * 3600).starts_with("Market price on 01/01 at "));
     }
 }

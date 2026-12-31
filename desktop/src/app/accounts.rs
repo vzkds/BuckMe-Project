@@ -8,9 +8,10 @@ pub(super) struct Line {
     date: NaiveDate,
     order: u64,
     description: String,
-    /// Account name; for a transfer, "Banco → Dinheiro".
+    /// Account name; for a transfer, "Bank → Cash".
     account: String,
     kind: &'static str,
+    color: fn(&Pal) -> Color32,
     /// How much the balance changed.
     value: i64,
     /// Transfer seen in the statement of all accounts: the amount went from one to another.
@@ -21,22 +22,22 @@ pub(super) struct Line {
 }
 
 const COLS: [Col; 6] = [
-    col_n("Data", 177.0),
-    col("Descrição", 298.0),
-    col("Tipo", 135.0),
-    col_n("Valor", 201.0),
-    col_n("Saldo depois", 182.0),
-    col_r("Ações", 99.0),
+    col_n(key!("Date"), 177.0),
+    col(key!("Description"), 298.0),
+    col(key!("Type"), 135.0),
+    col_n(key!("Amount"), 201.0),
+    col_n(key!("Balance after"), 182.0),
+    col_r(key!("Actions"), 99.0),
 ];
 
 const COLS_ALL: [Col; 7] = [
-    col_n("Data", 140.0),
-    col("Descrição", 262.0),
-    col("Conta", 190.0),
-    col("Tipo", 130.0),
-    col_n("Valor", 160.0),
-    col_n("Saldo depois", 160.0),
-    col_r("Ações", 93.0),
+    col_n(key!("Date"), 140.0),
+    col(key!("Description"), 262.0),
+    col(key!("Account"), 190.0),
+    col(key!("Type"), 130.0),
+    col_n(key!("Amount"), 160.0),
+    col_n(key!("Balance after"), 160.0),
+    col_r(key!("Actions"), 93.0),
 ];
 
 impl FinApp {
@@ -67,11 +68,11 @@ impl FinApp {
             let tr = Rect::from_min_size(pos2(cols[1].left(), row.bottom() + 4.0), vec2(cols[1].width() + cols[2].width() + l.gap(), 26.0));
             let mut u = child(ui, tr, Layout::right_to_left(Align::Center));
             u.spacing_mut().item_spacing.x = 2.0;
-            if icon_button_sized(&mut u, Icon::ChevronRight, "Próxima conta", false, sel_idx + 1 < n, 26.0, 15.0).clicked() {
+            if icon_button_sized(&mut u, Icon::ChevronRight, t!("Next account"), false, sel_idx + 1 < n, 26.0, 15.0).clicked() {
                 self.open_statement(Some(self.data.accounts[(sel_idx + 1).min(n - 1)].id));
             }
-            u.label(rt(format!("{} de {}", sel_idx + 1, n), 12.0, 450.0, p.sub));
-            if icon_button_sized(&mut u, Icon::ChevronLeft, "Conta anterior", false, sel_idx > 0, 26.0, 15.0).clicked() {
+            u.label(rt(t!("{value} of {total}", value = sel_idx + 1, total = n), 12.0, 450.0, p.sub));
+            if icon_button_sized(&mut u, Icon::ChevronLeft, t!("Previous account"), false, sel_idx > 0, 26.0, 15.0).clicked() {
                 self.open_statement(Some(self.data.accounts[sel_idx.saturating_sub(1)].id));
             }
             ui.add_space(26.0);
@@ -84,17 +85,17 @@ impl FinApp {
         let mut lines = self.statement(sel);
         // they already come from newest to oldest
         self.statement_sorting.apply(&mut lines, |i, l, column| match column {
-            "Data" => SortKey::Number(-(i as i64)),
-            "Descrição" => SortKey::text(&l.description),
-            "Conta" if sel.is_none() => SortKey::text(&l.account),
-            "Tipo" => SortKey::text(l.kind),
-            "Valor" => SortKey::Number(l.value),
-            "Saldo depois" => SortKey::Number(l.balance),
+            "Date" => SortKey::Number(-(i as i64)),
+            "Description" => SortKey::text(&l.description),
+            "Account" if sel.is_none() => SortKey::text(&l.account),
+            "Type" => SortKey::text(l.kind),
+            "Amount" => SortKey::Number(l.value),
+            "Balance after" => SortKey::Number(l.balance),
             _ => SortKey::Nothing,
         });
         let title = match sel {
-            Some(id) => format!("Extrato de {}", self.data.account_name(Some(id))),
-            None => "Extrato geral".to_string(),
+            Some(id) => t!("Statement of {account}", account = self.data.account_name(Some(id))),
+            None => t!("Full statement").to_string(),
         };
         let balance_on = |d: NaiveDate| sel.map_or_else(|| self.data.balance_until(d), |id| self.data.account_balance(id, d));
         let start_bal = balance_on(last_day(add_months(self.month, -1)));
@@ -126,10 +127,10 @@ impl FinApp {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.set_height(26.0);
-                    let month = MONTHS[(self.month.1 - 1) as usize];
+                    let month = month_name(self.month.1);
                     ui.label(rt(format!("{title} · {month}"), 16.0, 630.0, p.ink).extra_letter_spacing(-0.38));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(rt(format!("Início {}   ·   Fim {}", money_text(start_bal), money_text(end_bal)), 12.0, 450.0, p.sub));
+                        ui.label(rt(t!("Start {start}   ·   End {end}", start = money_text(start_bal), end = money_text(end_bal)), 12.0, 450.0, p.sub));
                     });
                 });
                 ui.add_space(head_mb);
@@ -141,50 +142,43 @@ impl FinApp {
                 if lines.is_empty() {
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(rt(if sel.is_none() { "Nenhuma movimentação neste mês." } else { "Nenhuma movimentação nesta conta neste mês." }, 13.0, 450.0, p.sub));
+                        ui.label(rt(if sel.is_none() { t!("No movements this month.") } else { t!("No movements in this account this month.") }, 13.0, 450.0, p.sub));
                     });
                     ui.add_space(40.0);
                     return;
                 }
                 for ln in lines.iter().skip(page * per_page).take(per_page) {
-                    let open = t.clickable_row(ui, (ln.tx_id, ln.transfer_id), false, &format!("Abrir {}", ln.description), |i, ui| match cols[i].title {
-                        "Data" => {
+                    let open = t.clickable_row(ui, (ln.tx_id, ln.transfer_id), false, &t!("Open {name}", name = ln.description), |i, ui| match cols[i].title {
+                        "Date" => {
                             cell_text(ui, format_date(ln.date), fs, 420.0, p.text);
                         }
-                        "Descrição" => {
+                        "Description" => {
                             cell_text(ui, ln.description.as_str(), fs, 630.0, p.ink);
                         }
-                        "Conta" => {
+                        "Account" => {
                             cell_text(ui, ln.account.as_str(), fs, 420.0, p.text);
                         }
-                        "Tipo" => {
-                            let c = match ln.kind {
-                                "Receita" => p.good,
-                                "Despesa" => p.bad,
-                                "Ajuste de saldo" => p.warn,
-                                _ => p.brand,
-                            };
-                            let t = if ln.kind == "Ajuste de saldo" { "Ajuste" } else { ln.kind };
-                            cell_text(ui, t, fs, 450.0, c);
+                        "Type" => {
+                            cell_text(ui, ln.kind, fs, 450.0, (ln.color)(&p));
                         }
-                        "Valor" => match ln.moved {
+                        "Amount" => match ln.moved {
                             Some(v) => {
-                                cell_text(ui, format_money(v), fs, 650.0, p.sub).on_hover_text("Só mudou de conta: o total continua o mesmo");
+                                cell_text(ui, format_money(v), fs, 650.0, p.sub).on_hover_text(t!("It only changed accounts: the total is the same"));
                             }
                             None => {
                                 cell_text(ui, signed_money_text(ln.value), fs, 650.0, if ln.value >= 0 { p.good } else { p.bad });
                             }
                         },
-                        "Saldo depois" => {
+                        "Balance after" => {
                             cell_text(ui, money_text(ln.balance), fs, 420.0, p.text);
                         }
                         _ => {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            if icon_button(ui, Icon::Trash2, &format!("Excluir {}", ln.description), true).clicked() {
+                            if icon_button(ui, Icon::Trash2, &t!("Delete {name}", name = ln.description), true).clicked() {
                                 del = ln.transfer_id.map(Confirm::DeleteTransfer).or(ln.tx_id.map(Confirm::DeleteTx));
                             }
                             if let Some(id) = ln.tx_id {
-                                if icon_button(ui, Icon::Pencil, &format!("Editar {}", ln.description), false).clicked() {
+                                if icon_button(ui, Icon::Pencil, &t!("Edit {name}", name = ln.description), false).clicked() {
                                     edit_tx = Some(id);
                                 }
                             }
@@ -197,8 +191,7 @@ impl FinApp {
                 ui.add_space(8.0);
                 let total = lines.len();
                 pager(ui, &mut page, pages, |ui| {
-                    let s = if total == 1 { "1 movimentação".to_string() } else { format!("{total} movimentações") };
-                    ui.label(rt(s, 12.0, 450.0, p.sub));
+                    ui.label(rt(tn!(total, "{n} movement", "{n} movements"), 12.0, 450.0, p.sub));
                 });
             });
         self.ledger_page = page;
@@ -231,7 +224,7 @@ impl FinApp {
         let backdrop = ui.interact(rect, ui.scope_id().with("total_card"), Sense::click());
         self.convert_menu(ui, &backdrop, Source::Everything);
         let backdrop = backdrop.on_hover_cursor(CursorIcon::PointingHand);
-        backdrop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Ver extrato geral"));
+        backdrop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("See the full statement")));
         if self.all_accounts || backdrop.hovered() {
             let edge = if self.all_accounts { egui::Stroke::new(2.5, PURE_WHITE) } else { egui::Stroke::new(1.0, HERO_SUB) };
             ui.painter().rect_stroke(rect, egui::CornerRadius::same(16), edge, egui::StrokeKind::Inside);
@@ -242,30 +235,30 @@ impl FinApp {
         let inner = rect.shrink(self.fund_pad());
         let arrow = Rect::from_center_size(pos2(inner.right() - 6.0, inner.top() + 16.0), Vec2::splat(16.0));
         paint_icon(ui, Icon::ChevronRight, arrow, PURE_WHITE);
-        text_at(ui, pos2(arrow.left() - 3.0, arrow.center().y), egui::Align2::RIGHT_CENTER, if rect.width() < 300.0 { "Extrato" } else { "Extrato geral" }, 13.0, 560.0, PURE_WHITE);
+        text_at(ui, pos2(arrow.left() - 3.0, arrow.center().y), egui::Align2::RIGHT_CENTER, if rect.width() < 300.0 { t!("Statement") } else { t!("Full statement") }, 13.0, 560.0, PURE_WHITE);
         let total: i64 = self.data.accounts.iter().map(|a| self.data.account_balance(a.id, today)).sum();
         let mut c = top_down(ui, inner);
         c.horizontal(|ui| {
             ui.set_height(32.0);
             icon(ui, Icon::Wallet, 21.0, PURE_WHITE);
-            ui.label(rt("Dinheiro total", 16.0, 600.0, PURE_WHITE));
+            ui.label(rt(t!("Total money"), 16.0, 600.0, PURE_WHITE));
         });
         c.add_space(if l.short() { 9.0 } else { 18.0 });
         let size = l.vw(2.7).clamp(28.0, 44.0);
         c.label(big(money_text(total), size, PURE_WHITE).extra_letter_spacing(-1.3));
         c.add_space(6.0);
         let n = self.data.accounts.len();
-        c.label(rt(format!("Saldo de hoje · {} {}", n, if n == 1 { "conta" } else { "contas" }), 13.0, 420.0, HERO_SUB));
+        c.label(rt(tn!(n, "Today's balance · {n} account", "Today's balance · {n} accounts"), 13.0, 420.0, HERO_SUB));
 
         let bh = if l.short() { 33.0 } else { 38.0 };
         let ar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - bh), inner.max);
         let mut a = child(ui, ar, Layout::left_to_right(Align::Center));
         a.spacing_mut().item_spacing.x = 10.0;
         let icons = !l.compact();
-        if ActionButton::new(Btn::White, "Nova conta").icon(Icon::Plus).show_icon(icons).h(bh).pad(14.0).show(&mut a).clicked() {
+        if ActionButton::new(Btn::White, t!("New account")).icon(Icon::Plus).show_icon(icons).h(bh).pad(14.0).show(&mut a).clicked() {
             self.open(Dialog::NewAccount(AcctForm { name: String::new(), kind: AccountKind::Bank, initial: String::new(), error: None }));
         }
-        if ActionButton::new(Btn::Glass, "Gerenciar").h(bh).pad(14.0).show(&mut a).clicked() {
+        if ActionButton::new(Btn::Glass, t!("Manage")).h(bh).pad(14.0).show(&mut a).clicked() {
             self.open(Dialog::Manage);
         }
     }
@@ -284,7 +277,7 @@ impl FinApp {
         } else {
             egui::Stroke::new(1.0, p.line)
         };
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Ver extrato de {}", acc.name)));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("See the statement of {account}", account = acc.name)));
         card_bg(ui, rect, p.card, stroke);
         self.convert_menu(ui, &resp, Source::BillLine(id));
         if resp.clicked() {
@@ -300,13 +293,13 @@ impl FinApp {
             tile(ui, i, TileKind::Brand, 32.0);
             let name = ui
                 .add(egui::Label::new(rt(acc.name.as_str(), 17.0, 620.0, p.ink)).truncate().sense(Sense::click()))
-                .on_hover_text(format!("Ver extrato de {}", acc.name))
+                .on_hover_text(t!("See the statement of {account}", account = acc.name))
                 .on_hover_cursor(CursorIcon::PointingHand);
             if name.clicked() {
                 self.open_statement(Some(id));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                fix = icon_button(ui, Icon::Pencil, &format!("Corrigir saldo de {}", acc.name), false).clicked();
+                fix = icon_button(ui, Icon::Pencil, &t!("Fix the balance of {account}", account = acc.name), false).clicked();
             });
         });
         c.add_space(if l.short() { 9.0 } else { 18.0 });
@@ -314,7 +307,7 @@ impl FinApp {
         c.label(big(money_text(bal), size, if bal < 0 { p.bad } else { p.ink }).extra_letter_spacing(-1.3));
         c.add_space(6.0);
         let sub = if self.month != Self::current_month() {
-            format!("Fim de {} · {}", MONTHS[(self.month.1 - 1) as usize], money_text(self.data.account_balance(id, last_day(self.month))))
+            t!("End of {month}: {amount}", month = month_in_text(self.month.1), amount = money_text(self.data.account_balance(id, last_day(self.month))))
         } else {
             acc.kind.label().to_string()
         };
@@ -327,9 +320,9 @@ impl FinApp {
         let font = if l.compact() { 12.0 } else { 13.0 };
         let mut clicked = None;
         for (i, (style, icon, label)) in [
-            (Btn::Inc, Icon::Plus, "Receita"),
-            (Btn::Out, Icon::Plus, "Despesa"),
-            (Btn::Transfer, Icon::ArrowLeftRight, "Transferir"),
+            (Btn::Inc, Icon::Plus, t!("Income")),
+            (Btn::Out, Icon::Plus, t!("Expense")),
+            (Btn::Transfer, Icon::ArrowLeftRight, t!("Move")),
         ]
         .into_iter()
         .enumerate()
@@ -365,6 +358,7 @@ impl FinApp {
                 description: t.description.clone(),
                 account: name(t.account_id),
                 kind: t.kind.label(),
+                color: if t.kind == Kind::Income { |p| p.good } else { |p| p.bad },
                 value: t.signed(),
                 moved: None,
                 balance: 0,
@@ -375,9 +369,9 @@ impl FinApp {
         for t in self.data.transfers.iter().filter(|t| acc.is_none() || t.from == acc || t.to == acc) {
             let between = t.from.is_some() && t.to.is_some();
             let description = match acc {
-                Some(_) if between && t.from == acc => format!("{} (para {})", t.description, name(t.to)),
-                Some(_) if between => format!("{} (de {})", t.description, name(t.from)),
-                _ => t.description.clone(),
+                Some(_) if between && t.from == acc => t!("{name} (to {account})", name = t.name(), account = name(t.to)),
+                Some(_) if between => t!("{name} (from {account})", name = t.name(), account = name(t.from)),
+                _ => t.name(),
             };
             let value = match acc {
                 Some(id) => t.effect_on(id),
@@ -390,7 +384,8 @@ impl FinApp {
                 order: t.id,
                 description,
                 account: if between { format!("{} → {}", name(t.from), name(t.to)) } else { name(t.to.or(t.from)) },
-                kind: t.kind_label(),
+                kind: if between { t.kind_label() } else { t!("Adjustment") },
+                color: if between { |p| p.brand } else { |p| p.warn },
                 value,
                 moved: (acc.is_none() && between).then_some(t.amount_cents),
                 balance: 0,

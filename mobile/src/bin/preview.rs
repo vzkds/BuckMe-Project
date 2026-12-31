@@ -1,6 +1,6 @@
 //! Shows the phone app in the PC browser, only on this machine, without any Android:
 //!
-//!     cargo run --bin preview -- <test data folder> [port]
+//!     cargo run --bin preview -- <test data folder> [port] [language]
 //!
 //! The screens are the same as in the APK and are read from `ui/` every time, so just
 //! reload the page after changing something.
@@ -13,8 +13,9 @@ fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
     let folder = args.next().expect("tell the folder of the test data");
     let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(5178);
+    let system = args.next().unwrap_or_else(|| "en-US".into());
     std::fs::create_dir_all(&folder)?;
-    let app = buckme::App::open(Path::new(&folder), None);
+    let app = buckme::App::open(Path::new(&folder), None, &system);
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     println!("http://127.0.0.1:{port}");
     for c in listener.incoming().flatten() {

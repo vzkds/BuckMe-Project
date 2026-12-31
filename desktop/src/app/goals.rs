@@ -24,13 +24,13 @@ impl FinApp {
 
         let (x, mut y) = (cols[0].x_range(), cols[0].top());
         let top = 62.0 + BROKE + 3.0 * GOAL + 46.0;
-        titled_card(ui, x, &mut y, "Metas do mascote", top, |ui| {
+        titled_card(ui, x, &mut y, t!("Mascot goals"), top, |ui| {
             let p = pal(ui);
             let r = take_row(ui, BROKE);
             hline(ui, r.top(), r.left(), r.right());
             little_face(ui, pos2(r.left() + 20.0, r.center().y), 20.0, Mood::Sad, p.tint);
             text_at(ui, pos2(r.left() + 52.0, r.center().y), egui::Align2::LEFT_CENTER, Mood::Sad.name(), 14.0, 600.0, p.ink);
-            text_at(ui, r.right_center(), egui::Align2::RIGHT_CENTER, format!("Menos de {}", money_text(goals[0])), 13.5, 500.0, p.sub);
+            text_at(ui, r.right_center(), egui::Align2::RIGHT_CENTER, t!("Less than {amount}", amount = money_text(goals[0])), 13.5, 500.0, p.sub);
 
             for i in 0..3 {
                 let mood = Mood::EVERY[i + 1];
@@ -76,8 +76,8 @@ impl FinApp {
             hline(ui, r.top(), r.left(), r.right());
             let mut c = child(ui, r, Layout::left_to_right(Align::Center));
             if goals == DEFAULT_GOALS {
-                c.label(rt("O risquinho é quanto você tem hoje.", 12.5, 440.0, p.sub));
-            } else if ActionButton::new(Btn::Link, "Voltar às do começo").icon(Icon::RefreshCw).font(13.0).show(&mut c).clicked() {
+                c.label(rt(t!("The little mark is how much you have today."), 12.5, 440.0, p.sub));
+            } else if ActionButton::new(Btn::Link, t!("Back to the original ones")).icon(Icon::RefreshCw).font(13.0).show(&mut c).clicked() {
                 store = Some(DEFAULT_GOALS);
             }
         });
@@ -93,12 +93,12 @@ impl FinApp {
         mascot(ui, area, mood);
         let cx = i.center().x;
         let (title, banknote) = match before {
-            Some((n, _)) => (mood.name().to_string(), format!("A partir de {}", money_text(goals[n]))),
-            None => (mood.name().to_string(), format!("Hoje, com {}", money_text(total))),
+            Some((n, _)) => (mood.name().to_string(), t!("From {amount} on", amount = money_text(goals[n]))),
+            None => (mood.name().to_string(), t!("Today, with {amount}", amount = money_text(total))),
         };
         text_at(ui, pos2(cx, dashboard.bottom() + 14.0), egui::Align2::CENTER_TOP, title, 20.0, 680.0, p.brand);
         text_at(ui, pos2(cx, dashboard.bottom() + 42.0), egui::Align2::CENTER_TOP, banknote, 13.5, 500.0, p.ink);
-        text_at(ui, pos2(cx, i.bottom()), egui::Align2::CENTER_BOTTOM, "Arraste um rostinho ou digite o valor.", 12.0, 450.0, p.sub);
+        text_at(ui, pos2(cx, i.bottom()), egui::Align2::CENTER_BOTTOM, t!("Drag a face or type the amount."), 12.0, 450.0, p.sub);
 
         ui.data_mut(|d| d.insert_temp(id, now));
         if let Some(m) = store.filter(|m| *m != self.data.goals) {
@@ -114,7 +114,7 @@ fn typed_value(ui: &mut Ui, r: Rect, mood: Mood, amount: i64) -> Option<i64> {
     let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| money_text(amount));
     let mut c = child(ui, r.expand2(vec2(-1.0, 6.0)).translate(vec2(0.0, 5.0)), Layout::top_down(Align::Min));
     let resp = text_input(&mut c, &mut text, "", r.height());
-    let name = format!("Valor de {}", mood.name());
+    let name = t!("Amount for {mood}", mood = mood.name());
     resp.widget_info(|| {
         let mut i = egui::WidgetInfo::text_edit(true, &text, &text, "");
         i.label = Some(name.clone());

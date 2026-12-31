@@ -21,6 +21,26 @@ function request(cmd, data) {
   return r.ok;
 }
 
+// ------------------------------------------------------------------ language
+
+// Texts and formats of the language in use. The key of each text is the text in English.
+var L;
+function loadLanguage() { L = request('language'); document.documentElement.lang = L.code; }
+
+function fill(text, values) {
+  return text.replace(/\{(\w+)\}/g, function (all, k) { return values && k in values ? values[k] : all; });
+}
+
+function t(text, values) { return fill(typeof L.texts[text] === 'string' ? L.texts[text] : text, values); }
+
+// Text that changes with a number: one form, two, or the three of Russian and Ukrainian.
+function tn(n, one, many, values) {
+  var f = L.texts[one], i = n === 1 ? 0 : 1;
+  if (!Array.isArray(f)) f = [one, many];
+  if (f.length === 3) i = n % 10 === 1 && n % 100 !== 11 ? 0 : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 1 : 2;
+  return fill(f[Math.min(i, f.length - 1)], Object.assign({ n: n }, values));
+}
+
 // ------------------------------------------------------------------ building blocks
 
 function esc(t) {
@@ -61,28 +81,33 @@ function tabs(a, list, current) {
 }
 
 function header(title, side) {
-  return '<div class="header"><button class="back" data-action="goBack" aria-label="Voltar">' + svg('ChevronLeft') + '</button><h1>' + esc(title) + '</h1>' + (side || '<span class="side"></span>') + '</div>';
+  return '<div class="header"><button class="back" data-action="goBack" aria-label="' + t('Back') + '">' + svg('ChevronLeft') + '</button><h1>' + esc(title) + '</h1>' + (side || '<span class="side"></span>') + '</div>';
 }
 
 function accountIcon(c) { return c.kind === 'bank' ? { icon: 'CreditCard', mini: app.card === 'gray' ? 'gray' : '' } : { icon: 'WalletMark', mini: 'hollow' }; }
 
 // ------------------------------------------------------------------ money and dates
 
-// Typed like on a card machine: digits come in through the cents.
+// Typed like on a card machine: digits come in through the cents, if the currency has them.
 function money(cents) {
-  var s = String(Math.abs(cents));
-  while (s.length < 3) s = '0' + s;
-  var whole = s.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, '.');
-  return (cents < 0 ? '\u2212 ' : '') + app.symbol + ' ' + whole + ',' + s.slice(-2);
+  var s = String(L.decimals ? Math.abs(cents) : Math.round(Math.abs(cents) / 100)), end = '';
+  if (L.decimals) {
+    while (s.length < 3) s = '0' + s;
+    end = L.decimal + s.slice(-2);
+    s = s.slice(0, -2);
+  }
+  // '$5', but 'CHF 5'
+  var symbol = L.symbol + (L.money.indexOf('{symbol}{amount}') >= 0 && /[a-z]$/i.test(L.symbol) ? ' ' : '');
+  return (cents < 0 ? '\u2212 ' : '') + fill(L.money, { symbol: symbol, amount: s.replace(/\B(?=(\d{3})+$)/g, L.group) + end });
 }
 
 function parseCents(text) {
-  var n = parseInt(text.replace(/\D/g, '').replace(/^0+/, '').slice(0, 13), 10);
-  return isNaN(n) ? 0 : n;
+  var n = parseInt(text.replace(L.symbol, '').replace(/\D/g, '').replace(/^0+/, '').slice(0, L.decimals ? 13 : 11), 10);
+  return isNaN(n) ? 0 : L.decimals ? n : n * 100;
 }
 
 function moneyField(id, cents) {
-  return '<input class="money-input" id="' + id + '" inputmode="numeric" autocomplete="off" aria-label="Valor" value="' + esc(money(cents)) + '">';
+  return '<input class="money-input" id="' + id + '" inputmode="numeric" autocomplete="off" aria-label="' + t('Amount') + '" value="' + esc(money(cents)) + '">';
 }
 
 function bindMoney(el, changed) {
@@ -90,7 +115,9 @@ function bindMoney(el, changed) {
   if (!i) return;
   function fit() {
     i.style.fontSize = fitFont(i.value, window.innerHeight < 540 ? 36 : 44) + 'px';
-    i.setSelectionRange(i.value.length, i.value.length);
+    // after the last digit: in some languages the symbol comes at the end
+    var end = i.value.search(/\D*$/);
+    i.setSelectionRange(end, end);
   }
   i.addEventListener('input', function () {
     var c = parseCents(i.value);
@@ -103,24 +130,23 @@ function bindMoney(el, changed) {
   fit();
 }
 
-var MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-
 function longDate(iso) {
-  var p = iso.split('-');
-  return (iso === app.today ? 'Hoje, ' : '') + (+p[2]) + ' de ' + MONTHS[p[1] - 1].toLowerCase() + (p[0] === app.today.slice(0, 4) ? '' : ' de ' + p[0]);
+  var p = iso.split('-'), f = L.day_month;
+  if (p[0] !== app.today.slice(0, 4)) f = L.day_month_year;
+  return (iso === app.today ? t('Today') + ', ' : '') + fill(f, { day: +p[2], month: L.months_after_day[p[1] - 1], year: p[0] });
 }
 
 function calendar(iso, when) {
   var year = +iso.slice(0, 4), month = +iso.slice(5, 7) - 1;
   function body() {
-    var firstDay = new Date(year, month, 1).getDay(), days = new Date(year, month + 1, 0).getDate(), h = '';
-    ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].forEach(function (d) { h += '<small>' + d + '</small>'; });
+    var firstDay = (new Date(year, month, 1).getDay() + (L.monday_first ? 6 : 0)) % 7, days = new Date(year, month + 1, 0).getDate(), h = '';
+    for (var w = 0; w < 7; w++) h += '<small>' + L.weekdays[(w + (L.monday_first ? 1 : 0)) % 7] + '</small>';
     for (var i = 0; i < firstDay; i++) h += '<i></i>';
     for (var d = 1; d <= days; d++) {
       var x = year + '-' + ('0' + (month + 1)).slice(-2) + '-' + ('0' + d).slice(-2);
       h += '<button data-action="day" data-value="' + x + '" class="' + (x === iso ? 'on ' : '') + (x === app.today ? 'today' : '') + '"><span>' + d + '</span></button>';
     }
-    return '<div class="month"><button data-action="month" data-value="-1" aria-label="Mês anterior">' + svg('ChevronLeft') + '</button><b>' + MONTHS[month] + ' de ' + year + '</b><button data-action="month" data-value="1" aria-label="Próximo mês">' + svg('ChevronRight') + '</button></div><div class="days">' + h + '</div>';
+    return '<div class="month"><button data-action="month" data-value="-1" aria-label="' + t('Previous month') + '">' + svg('ChevronLeft') + '</button><b>' + fill(L.month_year, { month: L.months[month].charAt(0).toUpperCase() + L.months[month].slice(1), year: year }) + '</b><button data-action="month" data-value="1" aria-label="' + t('Next month') + '">' + svg('ChevronRight') + '</button></div><div class="days">' + h + '</div>';
   }
   var f = sheet(body(), {
     month: function (v) { var d = new Date(year, month + +v, 1); year = d.getFullYear(); month = d.getMonth(); f.replace(body(), +v); },
@@ -130,7 +156,7 @@ function calendar(iso, when) {
 
 // ------------------------------------------------------------------ shared state
 
-var app = { symbol: 'R$', card: 'purple', animations: true, theme: 'light', today: '', version: -1, sync: {} };
+var app = { card: 'purple', animations: true, theme: 'light', today: '', version: -1, sync: {} };
 var stack = [], sheets = [], noticeTimer = 0;
 
 function notify(text, failure) {
@@ -139,6 +165,16 @@ function notify(text, failure) {
   a.className = 'on' + (failure ? ' failure' : '');
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(function () { a.className = failure ? 'failure' : ''; }, failure ? 5000 : 3000);
+}
+
+// What only Android knows. The texts stay here, where they are translated.
+function phoneSays(what, detail) {
+  if (what === 'saved') notify(t('File saved.'));
+  else if (what === 'export_again') notify(t('Export it again, please.'), true);
+  else if (what === 'too_big') notify(t('This file is too big.'), true);
+  else if (what === 'file_failed') notify(t('Could not open the file: {error}', { error: detail }), true);
+  else if (what === 'no_browser') notify(t('This phone has no browser.'), true);
+  else if (what === 'no_files_app') notify(t('This phone has no files app.'), true);
 }
 
 function attempt(f) {
@@ -433,19 +469,19 @@ function menu() {
   }
   function html() {
     var dark = document.documentElement.classList.contains('dark'), syncState = app.sync.state;
-    return '<div class="cover">' + svg('LogoB', 'watermark') + svg('LogoText', 'name') + '<small>Banco e na mão</small><b style="font-size:' + fitFont(d.total, 30, 230) + 'px">' + esc(d.total) + '</b></div>' +
+    return '<div class="cover">' + svg('LogoB', 'watermark') + svg('LogoText', 'name') + '<small>' + t('Bank and cash') + '</small><b style="font-size:' + fitFont(d.total, 30, 230) + 'px">' + esc(d.total) + '</b></div>' +
       '<div class="scroll"><div class="shortcuts">' +
-      [['expense', 'ArrowUpRight', 'Gasto'], ['income', 'ArrowDownLeft', 'Receita'], ['transfer', 'ArrowLeftRight', 'Transferir']].map(function (x) {
+      [['expense', 'ArrowUpRight', t('Expense')], ['income', 'ArrowDownLeft', t('Income')], ['transfer', 'ArrowLeftRight', t('Move')]].map(function (x) {
         return '<button data-action="add" data-value="' + x[0] + '"><span>' + svg(x[1]) + '</span>' + x[2] + '</button>';
       }).join('') + '</div>' +
-      item('account', 'bank', 'CreditCard', 'No banco', d.bank) + item('account', 'cash', 'WalletMark', 'Na mão', d.cash) + item('account', 'all', 'PiggyBank', 'Suas metas') + item('fixBalance', '', 'Pencil', 'Corrigir saldo') + '<hr>' +
-      item('statement', 'all', 'Receipt', 'Extrato') + item('openPage', 'bills', 'CalendarDays', 'Faturas', d.overdue ? 'Atrasada' : '', 'warning') + item('openPage', 'limits', 'ChartPie', 'Quanto posso gastar', d.exceeded ? 'Passou' : '', 'bad') + '<hr>' +
-      '<button class="item ' + (dark ? 'on' : '') + '" data-action="theme" role="switch" aria-checked="' + dark + '">' + svg(dark ? 'Moon' : 'Sun') + '<span class="item-name">Tema escuro</span><span class="switch"></span></button>' +
-      item('openPage', 'settings', 'Settings', 'Configurações') + '</div>' +
+      item('account', 'bank', 'CreditCard', t('In the bank'), d.bank) + item('account', 'cash', 'WalletMark', t('In cash'), d.cash) + item('account', 'all', 'PiggyBank', t('Your goals')) + item('fixBalance', '', 'Pencil', t('Fix balance')) + '<hr>' +
+      item('statement', 'all', 'Receipt', t('Statement')) + item('openPage', 'bills', 'CalendarDays', t('Bills'), d.overdue ? t('Overdue') : '', 'warning') + item('openPage', 'limits', 'ChartPie', t('What I can spend'), d.exceeded ? t('Over') : '', 'bad') + '<hr>' +
+      '<button class="item ' + (dark ? 'on' : '') + '" data-action="theme" role="switch" aria-checked="' + dark + '">' + svg(dark ? 'Moon' : 'Sun') + '<span class="item-name">' + t('Dark theme') + '</span><span class="switch"></span></button>' +
+      item('openPage', 'settings', 'Settings', t('Settings')) + '</div>' +
       '<div class="footer">' + svg(syncState === 'local' ? 'Phone' : syncState === 'ok' ? 'Database' : syncState === 'relink' || syncState === 'syncing' ? 'RefreshCw' : 'Offline') + '<span>' + esc(app.sync.text) + '</span></div>';
   }
   function thenClose(a) { return function (v, b) { f.close(); a(v, b); }; }
-  el.innerHTML = '<div class="backdrop" data-action="goBack"></div><div class="sidebar" role="dialog" aria-label="Menu">' + html() + '</div>';
+  el.innerHTML = '<div class="backdrop" data-action="goBack"></div><div class="sidebar" role="dialog" aria-label="' + t('Menu') + '">' + html() + '</div>';
   f = {
     el: el, sidebar: true,
     actions: {
@@ -489,7 +525,7 @@ document.addEventListener('touchend', function (ev) {
 }, { passive: true });
 
 function ask(title, text, yes, run, danger) {
-  var f = sheet('<h2>' + esc(title) + '</h2><p>' + esc(text) + '</p>' + option('yes', danger ? 'Trash2' : 'Check', yes, 'on' + (danger ? ' danger' : '')) + option('no', 'X', 'Cancelar'), {
+  var f = sheet('<h2>' + esc(title) + '</h2><p>' + esc(text) + '</p>' + option('yes', danger ? 'Trash2' : 'Check', yes, 'on' + (danger ? ' danger' : '')) + option('no', 'X', t('Cancel')), {
     yes: function () { f.close(); run(); }, no: function () { f.close(); }
   });
 }
@@ -556,7 +592,7 @@ function bindFlip(p, el) {
   function mark() {
     var bank = p.state.front === 'bank';
     dots.children[0].className = bank ? 'on' : ''; dots.children[1].className = bank ? '' : 'on';
-    dots.setAttribute('aria-label', bank ? 'Mostrar o dinheiro na mão' : 'Mostrar o dinheiro no banco');
+    dots.setAttribute('aria-label', bank ? t('Show the cash') : t('Show the money in the bank'));
     cards[0].tabIndex = bank ? 0 : -1; cards[1].tabIndex = bank ? -1 : 0;
   }
   function flip(side) {
@@ -601,7 +637,7 @@ function fixBalanceOf(kind) {
 
 PAGES.home = function (p) {
   var d = request('home');
-  app.symbol = d.symbol; app.version = d.version; app.sync = d.sync; app.new_version = d.new_version;
+  app.version = d.version; app.sync = d.sync; app.new_version = d.new_version;
   applyPreferences(d.preferences);
   p.mood = d.mood;
   var which = p.state.chosen || 'bank', syncState = d.sync.state;
@@ -618,19 +654,19 @@ PAGES.home = function (p) {
     update: function () { if (window.Phone) window.Phone.openUrl(d.page); else window.open(d.page); }
   };
   // the app only tells and opens the project page: nothing is downloaded by itself
-  var version = d.new_version ? '<button class="version new" data-action="update">' + svg('Download') + '<span><b>Atualizar agora</b><small>Saiu a versão ' + esc(d.new_version) + '</small></span>' + svg('ChevronRight') + '</button>' :
-    '<div class="version">' + (d.new_version === '' ? svg('Check') + 'Você já está na versão mais nova, ' + esc(d.app) : 'Versão ' + esc(d.app)) + '</div>';
-  return '<div class="header"><button class="menu-button" data-action="menu" aria-label="Abrir menu">' + svg('LogoB', 'logo') + '</button>' +
-    (syncState === 'warning' || syncState === 'error' || syncState === 'relink' ? '<button class="signal' + (syncState === 'error' ? ' bad' : '') + '" data-action="signal" aria-label="Conexão">' + svg(syncState === 'relink' ? 'RefreshCw' : 'Offline') + '</button>' : '') +
+  var version = d.new_version ? '<button class="version new" data-action="update">' + svg('Download') + '<span><b>' + t('Update now') + '</b><small>' + esc(t('{version} is out', { version: d.new_version })) + '</small></span>' + svg('ChevronRight') + '</button>' :
+    '<div class="version">' + (d.new_version === '' ? svg('Check') + esc(t('You have the newest version, {version}', { version: d.app })) : esc(t('Version {version}', { version: d.app }))) + '</div>';
+  return '<div class="header"><button class="menu-button" data-action="menu" aria-label="' + t('Open menu') + '">' + svg('LogoB', 'logo') + '</button>' +
+    (syncState === 'warning' || syncState === 'error' || syncState === 'relink' ? '<button class="signal' + (syncState === 'error' ? ' bad' : '') + '" data-action="signal" aria-label="' + t('Connection') + '">' + svg(syncState === 'relink' ? 'RefreshCw' : 'Offline') + '</button>' : '') +
     '<div class="faces" aria-hidden="true"><span class="face" style="background-image:url(img/face-happy.webp)"></span><span class="face" style="background-image:url(img/face-grumpy.webp)"></span></div></div>' +
     '<div class="body home">' +
-    '<div class="flipper">' + card('bank', d.bank, 'CreditCard', 'No banco') + card('cash', d.cash, 'WalletMark', 'Na mão') + '</div>' +
+    '<div class="flipper">' + card('bank', d.bank, 'CreditCard', t('In the bank')) + card('cash', d.cash, 'WalletMark', t('In cash')) + '</div>' +
     '<button class="dots" data-action="flip"><i class="' + (p.state.front === 'bank' ? 'on' : '') + '"></i><i class="' + (p.state.front === 'cash' ? 'on' : '') + '"></i></button>' +
     '<button class="savings' + ringClass('all') + '" data-action="account" data-value="all"><span class="panel"></span><span class="amount">' + esc(d.total) + '</span><span class="bar"><i style="width:' + Math.max(d.mood.progress * 100, 2) + '%"></i></span>' +
-    '<span class="caption">' + esc(d.mood.missing || d.mood.name) + '</span><span class="pill">' + svg('PiggyBank') + 'Suas metas</span></button>' +
-    '<div class="icon-row">' + icon('openPage', 'entry', 'Plus', 'Adicionar') + icon('fixBalance', '', 'Pencil', 'Corrigir saldo') +
-    icon('openPage', 'bills', 'CalendarDays', 'Faturas', d.overdue && ['overdue', d.bills]) +
-    icon('openPage', 'limits', 'ChartPie', 'Quanto posso gastar', d.exceeded && ['exceeded', d.limits]) + '</div>' + version + '</div>';
+    '<span class="caption">' + esc(d.mood.missing || d.mood.name) + '</span><span class="pill">' + svg('PiggyBank') + t('Your goals') + '</span></button>' +
+    '<div class="icon-row">' + icon('openPage', 'entry', 'Plus', t('Add')) + icon('fixBalance', '', 'Pencil', t('Fix balance')) +
+    icon('openPage', 'bills', 'CalendarDays', t('Bills'), d.overdue && ['overdue', d.bills]) +
+    icon('openPage', 'limits', 'ChartPie', t('What I can spend'), d.exceeded && ['exceeded', d.limits]) + '</div>' + version + '</div>';
 };
 
 // ------------------------------------------------------------------ one account
@@ -644,14 +680,14 @@ PAGES.account = function (p) {
     transfer: function () { openPage('entry', { kind: 'transfer', from: q }); },
     add: function () { openPage('entry', { account: q }); }
   };
-  return header(q === 'cash' ? 'Na mão' : 'No banco') + '<div class="body">' +
-    '<div class="block"><div class="big" style="font-size:' + fitFont(d.balance, 40) + 'px">' + esc(d.balance) + '</div><span class="caption">Saldo de hoje</span></div>' +
-    '<div class="duo"><div><small>Entrou no mês</small><b class="good truncate">' + esc(d.income) + '</b></div><div><small>Saiu no mês</small><b class="truncate">' + esc(d.expenses) + '</b></div></div>' +
+  return header(q === 'cash' ? t('In cash') : t('In the bank')) + '<div class="body">' +
+    '<div class="block"><div class="big" style="font-size:' + fitFont(d.balance, 40) + 'px">' + esc(d.balance) + '</div><span class="caption">' + t('Balance today') + '</span></div>' +
+    '<div class="duo"><div><small>' + t('Came in this month') + '</small><b class="good truncate">' + esc(d.income) + '</b></div><div><small>' + t('Went out this month') + '</small><b class="truncate">' + esc(d.expenses) + '</b></div></div>' +
     (d.accounts.length > 1 ? '<div class="group">' + d.accounts.map(function (c) {
-      return row(Object.assign({ a: 'fixBalance', v: c.id, name: c.name, sub: 'Corrigir o saldo', value: c.balance }, accountIcon(c)));
+      return row(Object.assign({ a: 'fixBalance', v: c.id, name: c.name, sub: t('Fix balance'), value: c.balance }, accountIcon(c)));
     }).join('') + '</div>' : '') +
-    '<div class="title">Últimos</div>' + daysHtml(o) + '</div>' +
-    '<div class="drawer"><div class="pair">' + option('add', 'Plus', 'Adicionar', 'filled') + option('fixBalance', 'Pencil', 'Corrigir', 'subtle') + '</div><div class="pair">' + option('transfer', 'ArrowLeftRight', 'Transferir', 'subtle') + option('statement', 'Receipt', 'Extrato', 'subtle', q) + '</div></div>';
+    '<div class="title">' + t('Latest ones') + '</div>' + daysHtml(o) + '</div>' +
+    '<div class="drawer"><div class="pair">' + option('add', 'Plus', t('Add'), 'filled') + option('fixBalance', 'Pencil', t('Fix'), 'subtle') + '</div><div class="pair">' + option('transfer', 'ArrowLeftRight', t('Move'), 'subtle') + option('statement', 'Receipt', t('Statement'), 'subtle', q) + '</div></div>';
 };
 
 // The mascot card: everything there is, added up, and the goals it unlocks.
@@ -659,12 +695,12 @@ function goals(p, d) {
   var h = d.mood;
   p.mood = h;
   p.actions = { change: function () { openPage('settings', { tab: 'mascot' }); } };
-  return header('Suas metas', '<button class="side" data-action="change" aria-label="Mudar as metas">' + svg('Pencil') + '</button>') + '<div class="body"><div class="panel" style="margin-bottom:13px"></div>' +
-    '<div class="block"><div class="big" style="font-size:' + fitFont(d.balance, 40) + 'px">' + esc(d.balance) + '</div><span class="caption" style="margin-top:4px">Banco e na mão, somados</span>' +
-    '<span class="bar"><i style="width:' + Math.max(h.progress * 100, 2) + '%"></i></span><span class="caption">' + esc(h.missing || 'Todas as metas alcançadas') + '</span></div>' +
+  return header(t('Your goals'), '<button class="side" data-action="change" aria-label="' + t('Change the goals') + '">' + svg('Pencil') + '</button>') + '<div class="body"><div class="panel" style="margin-bottom:13px"></div>' +
+    '<div class="block"><div class="big" style="font-size:' + fitFont(d.balance, 40) + 'px">' + esc(d.balance) + '</div><span class="caption" style="margin-top:4px">' + t('Bank and cash, added up') + '</span>' +
+    '<span class="bar"><i style="width:' + Math.max(h.progress * 100, 2) + '%"></i></span><span class="caption">' + esc(h.missing || t('All goals reached')) + '</span></div>' +
     '<div class="group">' + h.list.map(function (m) {
-      return '<div class="row goal' + (m.done ? ' done' : '') + '"><span class="tick">' + svg(m.done ? 'Check' : 'Lock') + '</span><span class="middle"><b>' + esc(m.name) + '</b><small>' + esc(m.value) + '</small></span>' + (m.now ? '<span class="now">Agora</span>' : '') + '</div>';
-    }).join('') + '</div><div class="title">Onde está</div><div class="group">' + d.accounts.map(function (c) {
+      return '<div class="row goal' + (m.done ? ' done' : '') + '"><span class="tick">' + svg(m.done ? 'Check' : 'Lock') + '</span><span class="middle"><b>' + esc(m.name) + '</b><small>' + esc(m.value) + '</small></span>' + (m.now ? '<span class="now">' + t('Now') + '</span>' : '') + '</div>';
+    }).join('') + '</div><div class="title">' + t('Where it is') + '</div><div class="group">' + d.accounts.map(function (c) {
       return row(Object.assign({ a: 'account', v: c.kind, name: c.name, value: c.balance, arrow: true }, accountIcon(c)));
     }).join('') + '</div></div>';
 }
@@ -675,15 +711,15 @@ function fixBalance(id) {
   function current() { return accounts.filter(function (c) { return c.id === id; })[0]; }
   function show() {
     var c = current();
-    f.replace('<h2>Corrigir saldo</h2>' + (accounts.length > 1 && accounts.length < 4 ? '<div class="inner">' + tabs('which', accounts.map(function (x) { return [x.id, x.name]; }), id) + '</div>' : '') +
-      '<p>No app: <b>' + esc(c.balance) + '</b>. Quanto tem de verdade?</p>' + moneyField('v', v || 0) + '<p id="difference" class="difference"></p>' + option('ok', 'Check', 'Corrigir', 'on') + option('goBack', 'X', 'Cancelar'));
+    f.replace('<h2>' + t('Fix balance') + '</h2>' + (accounts.length > 1 && accounts.length < 4 ? '<div class="inner">' + tabs('which', accounts.map(function (x) { return [x.id, x.name]; }), id) + '</div>' : '') +
+      '<p>' + t('In the app: {amount}. How much is there really?', { amount: '<b>' + esc(c.balance) + '</b>' }) + '</p>' + moneyField('v', v || 0) + '<p id="difference" class="difference"></p>' + option('ok', 'Check', t('Fix'), 'on') + option('goBack', 'X', t('Cancel')));
     bindMoney(f.el, function (n) { v = n; showDifference(); });
     showDifference();
   }
   function showDifference() {
-    var n = v === null ? 0 : v - current().cents, t = f.el.querySelector('#difference');
-    t.textContent = v === null ? 'A diferença não conta como gasto nem receita.' : !n ? 'Já está certo.' : money(Math.abs(n)) + (n > 0 ? ' a mais do que no app' : ' a menos do que no app');
-    t.className = 'difference' + (n > 0 ? ' good' : '');
+    var n = v === null ? 0 : v - current().cents, line = f.el.querySelector('#difference');
+    line.textContent = v === null ? t('The adjustment does not change your income or expenses.') : !n ? t('It is already right.') : n > 0 ? t('{amount} more than in the app', { amount: money(n) }) : t('{amount} less than in the app', { amount: money(-n) });
+    line.className = 'difference' + (n > 0 ? ' good' : '');
     f.el.querySelector('[data-action=ok]').disabled = v === null;
   }
   f = sheet('', {
@@ -703,7 +739,7 @@ function finish(r) {
 // ------------------------------------------------------------------ statement
 
 function daysHtml(o) {
-  if (!o.days.length) return '<div class="group"><div class="empty">Nada por aqui ainda.</div></div>';
+  if (!o.days.length) return '<div class="group"><div class="empty">' + t('Nothing here yet.') + '</div></div>';
   return o.days.map(function (d) {
     return '<div class="note" style="margin-bottom:6px">' + esc(d.day) + '</div><div class="group">' + d.items.map(function (i) {
       return row({ a: 'item', v: i.id, color: i.color, name: i.name, sub: i.sub, value: i.value, valueTone: i.income ? 'good' : '' });
@@ -716,7 +752,7 @@ PAGES.statement = function (p) {
   s.which = s.which || p.args.which || 'all'; s.query = s.query || ''; s.limit = s.limit || 60;
   function list() {
     var o = request('statement', { which: s.which, query: s.query, limit: s.limit });
-    return daysHtml(o) + (o.has_more ? option('more', null, 'Mostrar mais', 'subtle') : '');
+    return daysHtml(o) + (o.has_more ? option('more', null, t('Show more'), 'subtle') : '');
   }
   p.actions = {
     which: function (v) { var o = ['all', 'bank', 'cash'], side = o.indexOf(v) - o.indexOf(s.which); s.which = v; s.limit = 60; draw(p); if (side) slideIn(p.el.querySelector('#list'), side > 0 ? 1 : -1); },
@@ -728,15 +764,15 @@ PAGES.statement = function (p) {
       attempt(function () { el.querySelector('#list').innerHTML = list(); });
     });
   };
-  return header('Extrato') + '<div class="body">' + tabs('which', [['all', 'Tudo'], ['bank', 'No banco'], ['cash', 'Na mão']], s.which) +
-    '<div class="search">' + svg('Search') + '<input class="field" id="query" placeholder="Buscar" autocomplete="off" value="' + esc(s.query) + '"></div><div id="list">' + list() + '</div></div>';
+  return header(t('Statement')) + '<div class="body">' + tabs('which', [['all', t('All')], ['bank', t('In the bank')], ['cash', t('In cash')]], s.which) +
+    '<div class="search">' + svg('Search') + '<input class="field" id="query" placeholder="' + t('Search') + '" autocomplete="off" value="' + esc(s.query) + '"></div><div id="list">' + list() + '</div></div>';
 };
 
 function openItem(id) {
   var l = request('transaction', { id: id });
   if (!l.is_transfer) { openPage('entry', { edit: l }); return; }
-  var f = sheet('<h2>' + esc(l.name) + '</h2><p>' + esc(l.value) + ' em ' + esc(l.date) + '<br>' + esc(l.from && l.to ? l.from + ' para ' + l.to : l.from || l.to) + '</p>' + option('erase', 'Trash2', 'Excluir', 'danger') + option('goBack', 'X', 'Fechar'), {
-    erase: function () { f.close(); ask('Excluir?', 'Os saldos voltam como eram antes dessa movimentação.', 'Excluir', function () { attempt(function () { finish(request('delete', { id: id })); }); }, true); }
+  var f = sheet('<h2>' + esc(l.name) + '</h2><p>' + esc(t('{amount} on {date}', { amount: l.value, date: l.date })) + '<br>' + esc(l.from && l.to ? l.from + ' \u2192 ' + l.to : l.from || l.to) + '</p>' + option('erase', 'Trash2', t('Delete'), 'danger') + option('goBack', 'X', t('Close')), {
+    erase: function () { f.close(); ask(t('Delete “{name}”?', { name: l.name }), t('The balance goes back to what it was.'), t('Delete'), function () { attempt(function () { finish(request('delete', { id: id })); }); }, true); }
   });
 }
 
@@ -744,7 +780,7 @@ function openItem(id) {
 
 PAGES.entry = function (p) {
   var o = request('options'), s = p.state, a = p.args;
-  app.today = o.today; app.symbol = o.symbol;
+  app.today = o.today;
   if (!s.kind) {
     var ed = a.edit;
     Object.assign(s, ed ? { id: ed.id, kind: ed.kind, value: ed.value, description: ed.description, date: ed.date, category: ed.category, account: ed.account, notes: ed.notes, to_pay: ed.to_pay, bill: ed.bill, touched: true }
@@ -760,7 +796,7 @@ PAGES.entry = function (p) {
     return row(Object.assign({ a: 'account_' + k, name: c.name, sub: label + ' \u00b7 ' + c.balance, arrow: 'ChevronDown' }, accountIcon(c)));
   }
   function pickAccount(k) {
-    var f = sheet('<h2>Qual conta?</h2>' + o.accounts.map(function (c) { return row(Object.assign({ a: 'c', v: c.id, name: c.name, sub: c.balance, arrow: c.id === s[k] ? 'Check' : false }, accountIcon(c))); }).join(''), {
+    var f = sheet('<h2>' + t('Which account?') + '</h2>' + o.accounts.map(function (c) { return row(Object.assign({ a: 'c', v: c.id, name: c.name, sub: c.balance, arrow: c.id === s[k] ? 'Check' : false }, accountIcon(c))); }).join(''), {
       c: function (v) {
         f.close();
         if (k === 'from' && v === s.to) s.to = s.from;
@@ -776,7 +812,7 @@ PAGES.entry = function (p) {
     account_from: function () { pickAccount('from'); },
     account_to: function () { pickAccount('to'); },
     category: function () {
-      var f = sheet('<h2>Categoria</h2>' + o.categories.filter(function (c) { return c.kind === s.kind; }).map(function (c) { return row({ a: 'c', v: c.id, color: c.color, name: c.name, arrow: c.id === s.category ? 'Check' : false }); }).join(''), {
+      var f = sheet('<h2>' + t('Category') + '</h2>' + o.categories.filter(function (c) { return c.kind === s.kind; }).map(function (c) { return row({ a: 'c', v: c.id, color: c.color, name: c.name, arrow: c.id === s.category ? 'Check' : false }); }).join(''), {
         c: function (v) { f.close(); s.touched = true; change('category', v); }
       });
     },
@@ -789,7 +825,7 @@ PAGES.entry = function (p) {
       notify(r.message);
     },
     erase: function () {
-      ask('Excluir?', s.description + ' sai do extrato e dos totais.', 'Excluir', function () { attempt(function () { var r = request('delete', { id: s.id }); closePage(); notify(r.message); }); }, true);
+      ask(t('Delete “{name}”?', { name: s.description }), t('The balance goes back to what it was.'), t('Delete'), function () { attempt(function () { var r = request('delete', { id: s.id }); closePage(); notify(r.message); }); }, true);
     }
   };
   p.onReady = function (el) {
@@ -812,28 +848,29 @@ PAGES.entry = function (p) {
     if (!s.id && !s.opened) { s.opened = true; setTimeout(function () { var i = el.querySelector('.money-input'); if (i && !sheets.length) i.focus(); }, 300); }
   };
   function showSentence() {
-    var t, v = money(s.value), future = s.date > o.today;
-    if (!s.value) t = 'Digite o valor.';
-    else if (s.kind === 'transfer') t = v + ' de ' + account(s.from).name + ' para ' + account(s.to).name + '. Confirma?';
-    else if (s.kind === 'income') t = 'Entram ' + v + ' em ' + account(s.account).name + (s.times > 1 ? ', por ' + s.times + ' meses' : '') + '. Confirma?';
-    else if (s.times > 1) t = s.times + ' parcelas de ' + v + '. Confirma?';
-    else if (s.to_pay || future) t = v + ' ficam em Faturas até você pagar. Confirma?';
-    else t = 'Saem ' + v + ' de ' + account(s.account).name + '. Confirma?';
-    p.el.querySelector('#sentence').textContent = t;
+    var text, v = money(s.value), future = s.date > o.today;
+    if (!s.value) text = t('Type the amount.');
+    else if (s.kind === 'transfer') text = t('Move {amount} from {from} to {to}?', { amount: v, from: account(s.from).name, to: account(s.to).name });
+    else if (s.kind === 'income' && s.times > 1) text = t('Add {amount} to {account} every month, {n} times?', { amount: v, account: account(s.account).name, n: s.times });
+    else if (s.kind === 'income') text = t('Add {amount} to {account}?', { amount: v, account: account(s.account).name });
+    else if (s.times > 1) text = t('{n} installments of {amount}?', { n: s.times, amount: v });
+    else if (s.to_pay || future) text = t('Keep {amount} in Bills until you pay?', { amount: v });
+    else text = t('Take {amount} from {account}?', { amount: v, account: account(s.account).name });
+    p.el.querySelector('#sentence').textContent = text;
     p.el.querySelector('[data-action=ok]').disabled = !s.value;
   }
   var c = categoryById(s.category), isTransfer = s.kind === 'transfer', isExpense = s.kind === 'expense';
-  return header(s.id ? 'Editar' : 'Valor', s.id ? '<button class="side" data-action="erase" aria-label="Excluir">' + svg('Trash2') + '</button>' : '') + '<div class="body">' +
-    tabs('kind', s.id ? [['expense', 'Gasto'], ['income', 'Receita']] : [['expense', 'Gasto'], ['income', 'Receita'], ['transfer', 'Transferir']], s.kind) +
+  return header(s.id ? t('Edit') : t('Amount'), s.id ? '<button class="side" data-action="erase" aria-label="' + t('Delete') + '">' + svg('Trash2') + '</button>' : '') + '<div class="body">' +
+    tabs('kind', s.id ? [['expense', t('Expense')], ['income', t('Income')]] : [['expense', t('Expense')], ['income', t('Income')], ['transfer', t('Move')]], s.kind) +
     '<div class="group">' + moneyField('value', s.value) + '</div><div class="group">' +
-    (isTransfer ? accountRow('from', 'Sai daqui') + accountRow('to', 'Entra aqui') : accountRow('account', isExpense ? 'Sai daqui' : 'Entra aqui') +
-      '<div class="row"><span class="mini hollow">' + svg('Pencil') + '</span><input class="field" id="description" maxlength="80" autocomplete="off" placeholder="' + (isExpense ? 'Com o que foi?' : 'De onde veio?') + '" value="' + esc(s.description) + '"></div>' +
-      row({ a: 'category', color: c ? c.color : '#999', name: c ? c.name : 'Sem categoria', sub: 'Categoria', arrow: 'ChevronDown' })) +
-    row({ a: 'date', icon: 'CalendarDays', mini: 'hollow', name: longDate(s.date), sub: 'Quando', arrow: 'ChevronDown' }) + '</div>' +
-    (isTransfer || s.id ? '' : '<div class="group">' + (isExpense ? '<button class="row ' + (s.to_pay ? '' : 'on') + '" data-action="paid"><span class="middle"><b>Já paguei</b><small>Desligado, vai para Faturas</small></span><span class="switch"></span></button>' : '') +
-      '<div class="row"><span class="middle"><b>' + (isExpense ? 'Parcelas' : 'Repetir') + '</b><small>' + (isExpense ? 'O valor é o de cada uma' : 'Todo mês, neste dia') + '</small></span><span class="stepper"><button data-action="times" data-value="-1" aria-label="Menos">\u2212</button><b>' + s.times + 'x</b><button data-action="times" data-value="1" aria-label="Mais">+</button></span></div></div>') +
-    (isTransfer ? '' : '<div class="group"><div class="row"><input class="field" id="notes" maxlength="300" autocomplete="off" placeholder="Observação (opcional)" value="' + esc(s.notes) + '"></div></div>') +
-    '</div><div class="drawer short"><p id="sentence"></p>' + option('ok', 'Check', 'Confirmar', 'on') + option('goBack', 'X', 'Cancelar') + '</div>';
+    (isTransfer ? accountRow('from', t('Comes from')) + accountRow('to', t('Goes to')) : accountRow('account', isExpense ? t('Comes from') : t('Goes to')) +
+      '<div class="row"><span class="mini hollow">' + svg('Pencil') + '</span><input class="field" id="description" maxlength="80" autocomplete="off" placeholder="' + (isExpense ? t('What was it?') : t('Where did it come from?')) + '" value="' + esc(s.description) + '"></div>' +
+      row({ a: 'category', color: c ? c.color : '#999', name: c ? c.name : t('No category'), sub: t('Category'), arrow: 'ChevronDown' })) +
+    row({ a: 'date', icon: 'CalendarDays', mini: 'hollow', name: longDate(s.date), sub: t('When'), arrow: 'ChevronDown' }) + '</div>' +
+    (isTransfer || s.id ? '' : '<div class="group">' + (isExpense ? '<button class="row ' + (s.to_pay ? '' : 'on') + '" data-action="paid"><span class="middle"><b>' + t('Already paid') + '</b><small>' + t('When off, it goes to Bills') + '</small></span><span class="switch"></span></button>' : '') +
+      '<div class="row"><span class="middle"><b>' + (isExpense ? t('Installments') : t('Repeat')) + '</b><small>' + (isExpense ? t('The amount is of each one') : t('Every month, on this day')) + '</small></span><span class="stepper"><button data-action="times" data-value="-1" aria-label="' + t('Fewer') + '">\u2212</button><b>' + s.times + 'x</b><button data-action="times" data-value="1" aria-label="' + t('More') + '">+</button></span></div></div>') +
+    (isTransfer ? '' : '<div class="group"><div class="row"><input class="field" id="notes" maxlength="300" autocomplete="off" placeholder="' + t('Note (optional)') + '" value="' + esc(s.notes) + '"></div></div>') +
+    '</div><div class="drawer short"><p id="sentence"></p>' + option('ok', 'Check', t('Confirm'), 'on') + option('goBack', 'X', t('Cancel')) + '</div>';
 };
 
 // ------------------------------------------------------------------ bills
@@ -846,13 +883,13 @@ PAGES.bills = function (p) {
     bill: function (v) { paySheet(d.accounts.filter(function (c) { return c.id === v; })[0]); },
     add: function () { openPage('entry', { to_pay: true }); }
   };
-  return header('Faturas') + '<div class="body"><div class="month"><button data-action="month" data-value="' + d.before + '" aria-label="Mês anterior">' + svg('ChevronLeft') + '</button><b>' + esc(d.title) + '</b><button data-action="month" data-value="' + d.after + '" aria-label="Próximo mês">' + svg('ChevronRight') + '</button></div>' +
+  return header(t('Bills')) + '<div class="body"><div class="month"><button data-action="month" data-value="' + d.before + '" aria-label="' + t('Previous month') + '">' + svg('ChevronLeft') + '</button><b>' + esc(d.title) + '</b><button data-action="month" data-value="' + d.after + '" aria-label="' + t('Next month') + '">' + svg('ChevronRight') + '</button></div>' +
     '<div class="block"><div class="big" style="font-size:' + fitFont(d.missing, 38) + 'px">' + esc(d.missing) + '</div><span class="bar"><i style="width:' + d.progress * 100 + '%"></i></span><span class="caption">' +
-    (d.accounts.length ? (d.open_count ? 'Falta pagar \u00b7 ' + esc(d.paid) + ' de ' + esc(d.total) + ' pagos' : 'Tudo pago neste mês') : 'Nenhuma conta neste mês') + '</span></div>' +
+    (d.accounts.length ? (d.open_count ? esc(t('To pay') + ' \u00b7 ' + t('{value} of {total} paid', { value: d.paid, total: d.total })) : t('Everything paid this month')) : t('No bills this month')) + '</span></div>' +
     (d.accounts.length ? '<div class="group">' + d.accounts.map(function (c) {
       return row({ a: 'bill', v: c.id, color: c.color, name: c.name, sub: c.sub, tone: c.tone, value: c.plain, arrow: c.is_open ? true : 'Check' });
     }).join('') + '</div>' : '') +
-    '<div class="note">Somando todos os meses, falta pagar ' + esc(d.future) + '.</div></div><div class="drawer">' + option('add', 'Plus', 'Nova conta a pagar', 'filled') + '</div>';
+    '<div class="note">' + esc(t('Adding up every month, {amount} to pay.', { amount: d.future })) + '</div></div><div class="drawer">' + option('add', 'Plus', t('New bill to pay'), 'filled') + '</div>';
 };
 
 function paySheet(c) {
@@ -860,23 +897,23 @@ function paySheet(c) {
   app.today = o.today;
   function edit() { f.close(); openItem(c.id); }
   if (!c.is_open) {
-    f = sheet('<h2>' + esc(c.name) + '</h2><p>' + esc(c.plain) + ' \u00b7 ' + esc(c.sub) + '</p>' + option('no', 'RefreshCw', 'Ainda não paguei', 'on') + option('edit', 'Pencil', 'Editar') + option('goBack', 'X', 'Fechar'), {
+    f = sheet('<h2>' + esc(c.name) + '</h2><p>' + esc(c.plain) + ' \u00b7 ' + esc(c.sub) + '</p>' + option('no', 'RefreshCw', t('Not paid yet'), 'on') + option('edit', 'Pencil', t('Edit')) + option('goBack', 'X', t('Close')), {
       no: function () { f.close(); finish(request('mark_unpaid', { id: c.id })); }, edit: edit
     });
     return;
   }
   function html() {
     var k = o.accounts.filter(function (x) { return x.id === s.account; })[0];
-    return '<h2>' + esc(c.name) + '</h2><p>' + esc(c.plain) + ' \u00b7 ' + esc(c.sub) + '</p>' + row(Object.assign({ a: 'account', name: k.name, sub: 'Sai daqui \u00b7 ' + k.balance, arrow: 'ChevronDown' }, accountIcon(k))) +
-      row({ a: 'date', icon: 'CalendarDays', mini: 'hollow', name: longDate(s.date), sub: 'Dia do pagamento', arrow: 'ChevronDown' }) + option('ok', 'Check', 'Paguei', 'on') + option('edit', 'Pencil', 'Editar') + option('goBack', 'X', 'Cancelar');
+    return '<h2>' + esc(c.name) + '</h2><p>' + esc(c.plain) + ' \u00b7 ' + esc(c.sub) + '</p>' + row(Object.assign({ a: 'account', name: k.name, sub: t('Comes from') + ' \u00b7 ' + k.balance, arrow: 'ChevronDown' }, accountIcon(k))) +
+      row({ a: 'date', icon: 'CalendarDays', mini: 'hollow', name: longDate(s.date), sub: t('Payment day'), arrow: 'ChevronDown' }) + option('ok', 'Check', t('Paid'), 'on') + option('edit', 'Pencil', t('Edit')) + option('goBack', 'X', t('Cancel'));
   }
   f = sheet(html(), {
     account: function () {
-      var g = sheet('<h2>Saiu de qual conta?</h2>' + o.accounts.map(function (x) { return row(Object.assign({ a: 'c', v: x.id, name: x.name, sub: x.balance, arrow: x.id === s.account ? 'Check' : false }, accountIcon(x))); }).join(''), {
+      var g = sheet('<h2>' + t('Which account?') + '</h2>' + o.accounts.map(function (x) { return row(Object.assign({ a: 'c', v: x.id, name: x.name, sub: x.balance, arrow: x.id === s.account ? 'Check' : false }, accountIcon(x))); }).join(''), {
         c: function (v) { s.account = v; g.close(); f.replace(html()); }
       });
     },
-    date: function () { calendar(s.date, function (v) { if (v > o.today) { notify('O pagamento não pode ser depois de hoje.', true); return; } s.date = v; f.replace(html()); }); },
+    date: function () { calendar(s.date, function (v) { if (v > o.today) { notify(t('The payment cannot be on a future day.'), true); return; } s.date = v; f.replace(html()); }); },
     ok: function () { var r = request('pay', { id: c.id, account: s.account, date: s.date }); f.close(); finish(r); },
     edit: edit
   });
@@ -889,7 +926,7 @@ PAGES.limits = function (p) {
   p.actions = {
     limit: function (v) {
       var c = d.limited.concat(d.unlimited).filter(function (x) { return x.id === v; })[0], n = c.monthly || 0;
-      var f = sheet('<h2>' + esc(c.name) + '</h2><p>Quanto você quer gastar por mês? O que sobrar passa para o mês seguinte.</p>' + moneyField('v', n) + option('ok', 'Check', 'Salvar', 'on') + (c.monthly ? option('removeLimit', 'Trash2', 'Tirar o limite', 'danger') : '') + option('goBack', 'X', 'Cancelar'), {
+      var f = sheet('<h2>' + esc(c.name) + '</h2><p>' + t('How much do you want to spend per month?') + ' ' + t('What is left in one month goes to the next.') + '</p>' + moneyField('v', n) + option('ok', 'Check', t('Save'), 'on') + (c.monthly ? option('removeLimit', 'Trash2', t('Remove the limit'), 'danger') : '') + option('goBack', 'X', t('Cancel')), {
         ok: function () { var r = request('set_limit', { id: v, value: n }); f.close(); finish(r); },
         removeLimit: function () { var r = request('set_limit', { id: v, value: 0 }); f.close(); finish(r); }
       });
@@ -897,10 +934,10 @@ PAGES.limits = function (p) {
     }
   };
   var turn = 2 * Math.PI * 52;
-  return header('Quanto posso gastar') + '<div class="body">' + (d.limited.length ? '<div class="title">' + esc(d.month) + '</div><div class="rings">' + d.limited.map(function (l) {
+  return header(t('What I can spend')) + '<div class="body">' + (d.limited.length ? '<div class="title">' + esc(d.month) + '</div><div class="rings">' + d.limited.map(function (l) {
     return '<button class="ring" data-action="limit" data-value="' + l.id + '"><div class="wheel"><svg viewBox="0 0 116 116"><circle cx="58" cy="58" r="52"/>' + (l.progress > 0 ? '<circle class="level" cx="58" cy="58" r="52" stroke-linecap="round" style="stroke:' + (l.tone === 'bad' ? 'var(--bad)' : esc(l.color)) + ';stroke-dasharray:' + Math.min(l.progress, 1) * turn + ' ' + turn + '"/>' : '') + '</svg><div><b>' + esc(l.left_over) + '</b><small class="' + l.tone + '">' + esc(l.state) + '</small></div></div><b class="truncate" style="display:block;color:var(--ink);font-weight:600">' + esc(l.name) + '</b><small>' + esc(l.usage) + '</small>' + (l.leftover ? '<small>' + esc(l.leftover) + '</small>' : '') + '</button>';
-  }).join('') + '</div>' : '<div class="block"><p>Escolha uma categoria e diga quanto quer gastar por mês. O que sobrar passa para o mês seguinte.</p></div>') +
-    (d.unlimited.length ? '<div class="title">Sem limite</div><div class="group">' + d.unlimited.map(function (c) { return row({ a: 'limit', v: c.id, color: c.color, name: c.name, sub: c.spent ? 'Gastou ' + c.spent : '', arrow: 'Plus' }); }).join('') + '</div>' : '') + '</div>';
+  }).join('') + '</div>' : '<div class="block"><p>' + t('Choose how much you want to spend per month in each category.') + ' ' + t('What is left in one month goes to the next.') + '</p></div>') +
+    (d.unlimited.length ? '<div class="title">' + t('No limit') + '</div><div class="group">' + d.unlimited.map(function (c) { return row({ a: 'limit', v: c.id, color: c.color, name: c.name, sub: c.spent ? t('Spent {amount}', { amount: c.spent }) : '', arrow: 'Plus' }); }).join('') + '</div>' : '') + '</div>';
 };
 
 // ------------------------------------------------------------------ settings
@@ -908,7 +945,10 @@ PAGES.limits = function (p) {
 PAGES.settings = function (p) {
   var d = request('settings'), a = d.preferences, s = d.sync, tab = p.state.tab = p.state.tab || p.args.tab || 'appearance';
   applyPreferences(a);
-  app.symbol = d.symbol;
+  function languageName(code) { return (d.languages.filter(function (l) { return l.code === code; })[0] || {}).name; }
+  function currencyName(code) { var m = d.currencies.filter(function (x) { return x.code === code; })[0]; return m.name + ' (' + m.symbol + ')'; }
+  // everything on screen is written again
+  function rewrite() { loadLanguage(); stack.forEach(draw); }
   function setPreference(key) { return function (v) { request('set_preference', { key: key, value: v }); draw(p); }; }
   p.mood = tab === 'mascot' ? d.mood : null;
   p.onReady = tab === 'mascot' ? function (el) { bindGoals(p, el, d); } : null;
@@ -921,15 +961,25 @@ PAGES.settings = function (p) {
       if (side) slideIn(p.el.querySelector('#tab'), side > 0 ? 1 : -1);
     },
     goal: function (v) { typeGoal(+v, d); },
-    resetGoals: function () { request('set_goal', {}); draw(p); notify('Metas de volta ao começo.'); },
+    resetGoals: function () { request('set_goal', {}); draw(p); notify(t('The original goals are back.')); },
     theme: function (v) { if (v !== a.theme) swapTheme(function () { setPreference('theme')(v); }); }, card: setPreference('card'),
     animations: function () { request('set_preference', { key: 'animations', value: a.animations ? 'off' : 'on' }); draw(p); },
     mode: function (v) {
       if (v === 'online') { if (!d.online) { if (d.saved) { request('go_online'); trackConnection(); } else connect(); } return; }
-      if (d.online) ask('Salvar só neste celular?', 'O que você fizer deixa de ir para o banco. A conexão continua guardada para quando quiser voltar.', 'Salvar só aqui', function () { attempt(function () { finish(request('go_local')); }); });
+      if (d.online) ask(t('Save only on this phone?'), t('What you do stops going to the database. The connection stays saved for when you want to go back.'), t('Save only here'), function () { attempt(function () { finish(request('go_local')); }); });
+    },
+    language: function () {
+      var f = sheet('<h2>' + t('Language') + '</h2>' + [{ code: 'auto', name: t('Automatic'), sub: t('Follows the phone') }].concat(d.languages).map(function (l) {
+        return row({ a: 'c', v: l.code, name: l.name, sub: l.sub, arrow: l.code === a.language ? 'Check' : false });
+      }).join(''), { c: function (v) { f.close(); request('set_preference', { key: 'language', value: v }); rewrite(); } });
+    },
+    currency: function () {
+      var f = sheet('<h2>' + t('Main currency') + '</h2><p>' + t('Amounts already recorded are not converted.') + '</p>' + d.currencies.map(function (m) {
+        return row({ a: 'c', v: m.code, name: m.name, value: m.symbol, arrow: m.code === d.currency ? 'Check' : false });
+      }).join(''), { c: function (v) { f.close(); request('set_currency', { code: v }); rewrite(); } });
     },
     connection: function () { connect(); },
-    forget: function () { ask('Esquecer a conexão?', 'Os dados continuam no banco e neste celular. Para voltar, será preciso colar a linha de novo.', 'Esquecer', function () { attempt(function () { finish(request('forget_connection')); }); }, true); },
+    forget: function () { ask(t('Forget the connection?'), t('The data stays in the database and on this phone. To go back, you will have to paste the line again.'), t('Forget'), function () { attempt(function () { finish(request('forget_connection')); }); }, true); },
     exportFile: function () {
       var r = request('export');
       if (window.Phone) window.Phone.saveFile(r.name, r.text);
@@ -938,22 +988,24 @@ PAGES.settings = function (p) {
     importFile: function () { if (window.Phone) window.Phone.openFile(); else pickFile(); },
     backups: function () {
       var c = request('backups');
-      var f = sheet('<h2>Cópias de segurança</h2>' + c.map(function (x) { return row({ a: 'c', v: x.name, icon: 'Database', mini: 'hollow', name: x.reason, sub: x.when, arrow: true }); }).join(''), {
+      var f = sheet('<h2>' + t('Safety copies') + '</h2>' + c.map(function (x) { return row({ a: 'c', v: x.name, icon: 'Database', mini: 'hollow', name: x.reason, sub: x.when, arrow: true }); }).join(''), {
         c: function (v) { var r = request('read_backup', { name: v }); f.close(); importFile(r); }
       });
     }
   };
-  var html = '<div class="body inner">' + tabs('tab', [['appearance', 'Aparência'], ['mascot', 'Mascote'], ['data', 'Dados']], tab).replace('"tabs"', '"tabs main"') + '<div id="tab">';
-  if (tab === 'mascot') return header('Configurações') + html + goalsHtml(d) + '</div></div>';
-  if (tab === 'appearance') return header('Configurações') + html + '<div class="block" style="text-align:left">' +
-    tabs('theme', [['light', 'Claro'], ['dark', 'Escuro'], ['auto', 'Do celular']], a.theme) + tabs('card', [['purple', 'Cartão roxo'], ['gray', 'Cartão cinza']], a.card) +
-    '<button class="row ' + (a.animations ? 'on' : '') + '" style="padding:0;margin:0;min-height:40px" data-action="animations"><span class="middle"><b>Animações</b></span><span class="switch"></span></button></div>' +
-    '<div class="note" style="text-align:center">Versão ' + esc(d.version) + '</div></div></div>';
-  return header('Configurações') + html + '<div class="title">Onde salvar</div><div class="block" style="text-align:left">' + tabs('mode', [['local', 'Só no celular'], ['online', 'Online']], d.online || s.testing ? 'online' : 'local') +
-    '<p class="note" style="margin:0 2px">' + esc(s.testing ? s.text : d.online ? s.text + (s.state === 'ok' ? ' com ' + d.saved + '.' : '') : 'Fica guardado aqui e funciona sem internet. Para levar a outro aparelho, exporte um arquivo.') + '</p></div>' +
-    (d.saved ? '<div class="group">' + row({ a: 'connection', icon: 'Database', mini: 'hollow', name: 'Trocar a conexão', sub: d.saved, arrow: true }) + row({ a: 'forget', icon: 'X', mini: 'hollow', name: 'Esquecer a conexão', arrow: true }) + '</div>' : '') +
-    '<div class="title">Arquivo</div><div class="group">' + row({ a: 'exportFile', icon: 'Upload', mini: 'hollow', name: 'Exportar', sub: 'Um arquivo que também abre no PC', arrow: true }) + row({ a: 'importFile', icon: 'Download', mini: 'hollow', name: 'Importar', sub: 'Do PC ou de outro celular', arrow: true }) +
-    (d.backups ? row({ a: 'backups', icon: 'RefreshCw', mini: 'hollow', name: 'Cópias de segurança', sub: d.backups === 1 ? '1 cópia guardada' : d.backups + ' cópias guardadas', arrow: true }) : '') + '</div>' +
+  var html = '<div class="body inner">' + tabs('tab', [['appearance', t('Appearance')], ['mascot', t('Mascot')], ['data', t('Data')]], tab).replace('"tabs"', '"tabs main"') + '<div id="tab">';
+  if (tab === 'mascot') return header(t('Settings')) + html + goalsHtml(d) + '</div></div>';
+  if (tab === 'appearance') return header(t('Settings')) + html + '<div class="block" style="text-align:left">' +
+    tabs('theme', [['light', t('Light')], ['dark', t('Dark')], ['auto', t('Automatic')]], a.theme) + tabs('card', [['purple', t('Purple card')], ['gray', t('Gray card')]], a.card) +
+    '<button class="row ' + (a.animations ? 'on' : '') + '" style="padding:0;margin:0;min-height:40px" data-action="animations"><span class="middle"><b>' + t('Animations') + '</b></span><span class="switch"></span></button></div>' +
+    '<div class="group">' + row({ a: 'language', icon: 'Languages', mini: 'hollow', name: t('Language'), sub: a.language === 'auto' ? t('Automatic') + ' \u00b7 ' + languageName(L.code) : languageName(a.language), arrow: true }) +
+    row({ a: 'currency', icon: 'Coins', mini: 'hollow', name: t('Main currency'), sub: currencyName(d.currency), arrow: true }) + '</div>' +
+    '<div class="note" style="text-align:center">' + esc(t('Version {version}', { version: d.version })) + '</div></div></div>';
+  return header(t('Settings')) + html + '<div class="title">' + t('Where to save') + '</div><div class="block" style="text-align:left">' + tabs('mode', [['local', t('Only on the phone')], ['online', t('Online')]], d.online || s.testing ? 'online' : 'local') +
+    '<p class="note" style="margin:0 2px">' + esc(s.testing ? s.text : d.online ? s.text + (s.state === 'ok' ? ' \u00b7 ' + d.saved : '') : t('It is kept here and works without internet. To take it to another device, export a file.')) + '</p></div>' +
+    (d.saved ? '<div class="group">' + row({ a: 'connection', icon: 'Database', mini: 'hollow', name: t('Change connection'), sub: d.saved, arrow: true }) + row({ a: 'forget', icon: 'X', mini: 'hollow', name: t('Forget the connection'), arrow: true }) + '</div>' : '') +
+    '<div class="title">' + t('File') + '</div><div class="group">' + row({ a: 'exportFile', icon: 'Upload', mini: 'hollow', name: t('Export'), sub: t('A file that also opens on the PC'), arrow: true }) + row({ a: 'importFile', icon: 'Download', mini: 'hollow', name: t('Import'), sub: t('From the PC or another phone'), arrow: true }) +
+    (d.backups ? row({ a: 'backups', icon: 'RefreshCw', mini: 'hollow', name: t('Safety copies'), sub: tn(d.backups, '{n} copy kept', '{n} copies kept'), arrow: true }) : '') + '</div>' +
     '<div class="note" style="text-align:center">' + esc(d.here.count) + '</div></div></div>';
 };
 
@@ -962,13 +1014,13 @@ PAGES.settings = function (p) {
 function face(id) { return '<span class="face" style="background-image:url(img/face-' + id + '.webp)"></span>'; }
 
 function goalsHtml(d) {
-  return '<div class="panel" style="margin-bottom:13px"></div><p class="note">Quanto você quer ter para ele mudar de humor? Arraste os rostinhos ou toque no valor para digitar.</p><div class="group goal-rows">' +
+  return '<div class="panel" style="margin-bottom:13px"></div><p class="note">' + t('How much do you want to have for the mood to change? Drag the faces or tap the amount to type.') + '</p><div class="group goal-rows">' +
     '<div class="goal-row">' + face(d.moods[0].id) + '<b>' + esc(d.moods[0].name) + '</b><span class="below"></span></div>' +
     d.goals.map(function (m, i) {
       var h = d.moods[i + 1];
-      return '<div class="goal-row"><b>' + esc(h.name) + '</b><button class="goal-value" data-action="goal" data-value="' + i + '" aria-label="Digitar o valor de ' + esc(h.name) + '"></button>' +
+      return '<div class="goal-row"><b>' + esc(h.name) + '</b><button class="goal-value" data-action="goal" data-value="' + i + '" aria-label="' + esc(t('Amount for {mood}', { mood: h.name })) + '"></button>' +
         '<div class="slider" data-index="' + i + '" role="slider" aria-label="' + esc(h.name) + '"><span class="track"><i></i></span><span class="today-mark"></span><span class="handle">' + face(h.id) + '</span></div></div>';
-    }).join('') + '</div><p class="note">O risquinho em cada linha é quanto você tem hoje: ' + esc(money(d.total)) + '. As metas valem em todos os seus aparelhos.</p>' + (d.are_default ? '' : option('resetGoals', 'RefreshCw', 'Voltar às metas do começo', 'subtle'));
+    }).join('') + '</div><p class="note">' + esc(t('The little mark on each line is how much you have today: {amount}. The goals are the same on all your devices.', { amount: money(d.total) })) + '</p>' + (d.are_default ? '' : option('resetGoals', 'RefreshCw', t('Back to the original ones'), 'subtle'));
 }
 
 function bindGoals(p, el, d) {
@@ -980,7 +1032,7 @@ function bindGoals(p, el, d) {
     return 1;
   }
   function place() {
-    el.querySelector('.below').textContent = 'Menos de ' + money(goals[0]);
+    el.querySelector('.below').textContent = t('Less than {amount}', { amount: money(goals[0]) });
     [].forEach.call(el.querySelectorAll('.slider'), function (s, i) {
       var x = positionOf(goals[i]), y = positionOf(d.total);
       // the line has 24 px to spare on each side, half of the little face
@@ -1025,7 +1077,7 @@ function bindGoals(p, el, d) {
       handle.style.left = 'calc((100% - 48px) * ' + position + ')';
       track.firstChild.style.width = position * 100 + '%';
       label.textContent = money(goals[i]);
-      if (!i) el.querySelector('.below').textContent = 'Menos de ' + money(goals[0]);
+      if (!i) el.querySelector('.below').textContent = t('Less than {amount}', { amount: money(goals[0]) });
     }, { passive: false });
     function drop(keepChange) {
       if (finger === null) return;
@@ -1048,7 +1100,7 @@ function bindGoals(p, el, d) {
 
 function typeGoal(i, d) {
   var v = 0, h = d.moods[i + 1];
-  var f = sheet('<h2>' + esc(h.name) + '</h2><p>A partir de quanto ele fica assim? Se precisar, as outras metas abrem espaço.</p>' + moneyField('v', 0) + option('ok', 'Check', 'Guardar', 'on') + option('goBack', 'X', 'Cancelar'), {
+  var f = sheet('<h2>' + esc(h.name) + '</h2><p>' + t('How much does it take to be like this? The other goals make room if needed.') + '</p>' + moneyField('v', 0) + option('ok', 'Check', t('Save'), 'on') + option('goBack', 'X', t('Cancel')), {
     ok: function () { request('set_goal', { which: i, value: v }); f.close(); draw(topPage()); }
   });
   function allowed() { f.el.querySelector('[data-action=ok]').disabled = !v; }
@@ -1067,13 +1119,12 @@ function saveInBrowser(r) {
 function pickFile() {
   var i = document.createElement('input');
   i.type = 'file';
-  i.onchange = function () { var l = new FileReader(); l.onload = function () { onFileRead(l.result, ''); }; l.readAsText(i.files[0]); };
+  i.onchange = function () { var l = new FileReader(); l.onload = function () { onFileRead(l.result); }; l.readAsText(i.files[0]); };
   i.click();
 }
 
 // Android delivers here what the user picked.
-function onFileRead(text, error) {
-  if (error) { notify(error, true); return; }
+function onFileRead(text) {
   attempt(function () { importFile(request('read_file', { text: text })); });
 }
 
@@ -1081,8 +1132,8 @@ function side(title, r) { return '<div class="row"><span class="middle"><b>' + e
 
 function importFile(r) {
   function run(replace) { return function () { var x = request('import', { replace: replace }); f.close(); finish(x); }; }
-  var f = sheet('<h2>Importar arquivo</h2>' + side('No arquivo', r.file) + side('Neste celular', r.here) + '<p style="margin-top:12px">' + (r.is_empty ? 'Este celular ainda está vazio.' : 'Juntar mantém os dois lados. Trocar deixa só o que está no arquivo' + (r.online ? ', aqui e no banco' : '') + '. Uma cópia do que há aqui fica guardada.') + '</p>' +
-    (r.is_empty ? option('replace', 'Check', 'Importar', 'on') : option('merge', 'Plus', 'Juntar', 'on') + option('replace', 'RefreshCw', 'Trocar tudo')) + option('goBack', 'X', 'Cancelar'), { merge: run(false), replace: run(true) });
+  var f = sheet('<h2>' + t('Import file') + '</h2>' + side(t('In the file'), r.file) + side(t('On this phone'), r.here) + '<p style="margin-top:12px">' + (r.is_empty ? t('This phone is still empty.') : (r.online ? t('Merging keeps both sides. Replacing leaves only what is in the file, here and in the database.') : t('Merging keeps both sides. Replacing leaves only what is in the file.')) + ' ' + t('A copy of what is here is kept.')) + '</p>' +
+    (r.is_empty ? option('replace', 'Check', t('Import'), 'on') : option('merge', 'Plus', t('Merge'), 'on') + option('replace', 'RefreshCw', t('Replace everything'))) + option('goBack', 'X', t('Cancel')), { merge: run(false), replace: run(true) });
 }
 
 // ------------------------------------------------------------------ database connection
@@ -1093,8 +1144,8 @@ function connect() {
   var text = '';
   function html(error) {
     var waiting = error === true, insecure = error && error.without_tls;
-    return '<h2>Conectar ao banco</h2><p>Cole a linha de conexão do PostgreSQL. Ela fica criptografada neste celular.</p><input class="field" id="connection" type="password" autocomplete="off" placeholder="postgresql://..." ' + (waiting ? 'disabled' : '') + '>' +
-      (error && !waiting ? '<div class="error">' + esc(error.text) + (insecure ? ' A senha e os seus dados passariam pela internet sem proteção.' : '') + '</div>' : '') + option('ok', 'Check', waiting ? 'Conectando…' : insecure ? 'Conectar mesmo assim' : 'Conectar', 'on') + option('quit', 'X', 'Cancelar');
+    return '<h2>' + t('Connect to the database') + '</h2><p>' + t('Paste the PostgreSQL connection line. It is kept encrypted on this phone.') + '</p><input class="field" id="connection" type="password" autocomplete="off" placeholder="postgresql://..." ' + (waiting ? 'disabled' : '') + '>' +
+      (error && !waiting ? '<div class="error">' + esc(error.text) + (insecure ? ' ' + t('The password and your data would cross the internet without protection.') : '') + '</div>' : '') + option('ok', 'Check', waiting ? t('Connecting…') : insecure ? t('Connect anyway') : t('Connect'), 'on') + option('quit', 'X', t('Cancel'));
   }
   function show(error) {
     connection.replace(html(error));
@@ -1123,7 +1174,7 @@ function trackConnection() { awaiting = true; draw(topPage()); }
 function chooseData() {
   var d = request('settings');
   function keep(side) { return function () { request('choose_data', { side: side }); f.close(); f = null; finish(); }; }
-  var f = sheet('<h2>Qual fica valendo?</h2><p>O banco e este celular têm dados diferentes. O outro lado fica guardado numa cópia de segurança.</p>' + side('No banco', d.choice) + side('Neste celular', d.here) + option('bank', 'Database', 'Usar os do banco', 'on') + option('here', 'Phone', 'Usar os deste celular') + option('goBack', 'X', 'Cancelar'),
+  var f = sheet('<h2>' + t('Which data do you want to use?') + '</h2><p>' + t('The database and this phone have different data. The other side is kept in a safety copy.') + '</p>' + side(t('In the database'), d.choice) + side(t('On this phone'), d.here) + option('bank', 'Database', t('Use the database one'), 'on') + option('here', 'Phone', t('Use the one on this phone')) + option('goBack', 'X', t('Cancel')),
     { bank: keep('bank'), here: keep('device') }, { onDismiss: function () { request('choose_data', { side: '' }); draw(topPage()); } });
 }
 
@@ -1134,11 +1185,11 @@ function relink() {
   if (!v) return;
   function html() {
     var d = confirmed && v.doubt, n = v.items.length;
-    if (!d) return '<h2>Você estava sem internet</h2><p>' + (n === 1 ? 'Uma mudança feita neste celular ainda não foi' : n + ' mudanças feitas neste celular ainda não foram') + ' para o banco. Quer vincular agora?</p>' +
-      v.items.slice(0, 4).map(function (i) { return '<div class="row"><span class="middle"><b class="truncate">' + esc(i.name) + '</b><small>' + esc(i.sub) + '</small></span></div>'; }).join('') + (n > 4 ? '<div class="note">e mais ' + (n - 4) + '</div>' : '') + option('yes', 'Check', 'Vincular', 'on') + option('after', 'X', 'Agora não');
+    if (!d) return '<h2>' + t('You were offline') + '</h2><p>' + tn(n, '{n} change made on this phone has not reached the database yet. Link it now?', '{n} changes made on this phone have not reached the database yet. Link them now?') + '</p>' +
+      v.items.slice(0, 4).map(function (i) { return '<div class="row"><span class="middle"><b class="truncate">' + esc(i.name) + '</b><small>' + esc(i.sub) + '</small></span></div>'; }).join('') + (n > 4 ? '<div class="note">' + t('and {n} more', { n: n - 4 }) + '</div>' : '') + option('yes', 'Check', t('Link'), 'on') + option('after', 'X', t('Not now'));
     function entry(from, t) { return '<div class="row"><span class="middle"><b class="truncate">' + esc(t.name) + '</b><small>' + from + ' \u00b7 ' + esc(t.sub) + (t.account ? ' \u00b7 ' + esc(t.account) : '') + '</small></span><span class="value">' + esc(d.value) + '</span></div>'; }
-    return '<h2>Tem certeza?</h2><p>Já existe no banco um lançamento de ' + esc(d.value) + ' nas últimas 24 horas. Quer levar o seu também?</p>' + entry('Feito aqui', d.mine) + entry('No banco', d.same) + (d.total > 1 ? '<div class="note" style="margin-top:10px">' + d.which + ' de ' + d.total + '</div>' : '') +
-      option('send', 'Check', 'Sim, levar', 'on') + option('same', 'X', 'Não, é o mesmo');
+    return '<h2>' + t('Are you sure?') + '</h2><p>' + esc(t('The database already has a transaction of {amount} in the last 24 hours. Send yours too?', { amount: d.value })) + '</p>' + entry(t('Done here offline'), d.mine) + entry(t('Already in the database'), d.same) + (d.total > 1 ? '<div class="note" style="margin-top:10px">' + t('{value} of {total}', { value: d.which, total: d.total }) + '</div>' : '') +
+      option('send', 'Check', t('Yes, send it'), 'on') + option('same', 'X', t('No, it is the same'));
   }
   function proceed() {
     if (v && v.doubt) { f.replace(html()); return; }
@@ -1147,7 +1198,7 @@ function relink() {
     finish(r);
   }
   function answer(send) { return function () { v = request('relink_answer', { send: send }); proceed(); }; }
-  function postpone() { request('relink_postpone'); finish({ message: 'Tudo continua guardado aqui. Toque no ícone do alto para vincular depois.' }); }
+  function postpone() { request('relink_postpone'); finish({ message: t('Everything is still kept here. Tap the icon at the top to link later.') }); }
   f = sheet(html(), { yes: function () { confirmed = true; proceed(); }, after: function () { f.close(); postpone(); }, send: answer(true), same: answer(false) }, { onDismiss: postpone });
 }
 
@@ -1158,8 +1209,8 @@ PAGES.welcome = function (p) {
     local: function () { request('go_local'); closePage(); },
     online: function () { connect(); }
   };
-  return '<div class="welcome">' + svg('LogoB', 'b') + svg('LogoText', 't') + '<p>Seu dinheiro, sempre à vista.</p></div><div class="drawer"><p>Onde você quer salvar? Dá para mudar depois.</p>' +
-    option('local', 'Phone', 'Só neste celular', 'on') + option('online', 'Database', 'Online, junto com o PC') + '</div>';
+  return '<div class="welcome">' + svg('LogoB', 'b') + svg('LogoText', 't') + '<p>' + t('Your money, always in sight.') + '</p></div><div class="drawer"><p>' + t('Where do you want to save?') + ' ' + t('You can change it later.') + '</p>' +
+    option('local', 'Phone', t('Only on this phone'), 'on') + option('online', 'Database', t('Online, together with the PC')) + '</div>';
 };
 
 // ------------------------------------------------------------------ what changes by itself
@@ -1178,7 +1229,7 @@ function poll() {
       } else {
         connection.close(); connection = null;
         if (p.name === 'welcome' && !s.choose) closePage();
-        if (!s.choose) notify('Conectado.');
+        if (!s.choose) notify(t('Connected.'));
         changed = true;
       }
     }
@@ -1209,6 +1260,7 @@ function onPhoneThemeChange() { if (app.theme === 'auto') attempt(function () { 
 window.matchMedia('(prefers-color-scheme: dark)').addListener(onPhoneThemeChange);
 
 attempt(function () { request('set_visible', { visible: true }); });
+attempt(loadLanguage);
 var firstRun = openPage('home');
 if (firstRun.firstRun) openPage('welcome').el.className = 'page';
 setInterval(poll, 1000);

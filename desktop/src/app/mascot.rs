@@ -218,15 +218,15 @@ mod tests {
     fn motion_is_continuous_and_never_stops() {
         for h in EVERY {
             let poses: Vec<Pose> = (0..1200).map(|i| Pose::em(h, i as f32 * 0.025)).collect();
-            assert!(poses[0].rise < -1.0, "começa debaixo do chão");
+            assert!(poses[0].rise < -1.0, "starts below the floor");
             for (i, w) in poses.windows(2).enumerate() {
                 let (di, from, ds) = (w[1].tilt - w[0].tilt, w[1].stretch - w[0].stretch, w[1].rise - w[0].rise);
                 let entering = i < 48;
-                assert!(di.abs() < 0.04 && from.abs() < 0.09 && ds.abs() < if entering { 0.25 } else { 0.02 }, "{h:?} salta em {i}: {w:?}");
+                assert!(di.abs() < 0.04 && from.abs() < 0.09 && ds.abs() < if entering { 0.25 } else { 0.02 }, "{h:?} jumps at {i}: {w:?}");
                 assert!(entering || w[1].rise >= 0.0);
             }
             for j in poses[48..].chunks(20) {
-                assert!(j.iter().any(|p| (p.stretch - j[0].stretch).abs() + (p.tilt - j[0].tilt).abs() > 0.002), "{h:?} parou");
+                assert!(j.iter().any(|p| (p.stretch - j[0].stretch).abs() + (p.tilt - j[0].tilt).abs() > 0.002), "{h:?} stopped");
             }
         }
     }

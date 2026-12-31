@@ -1,0 +1,53 @@
+{
+ "name": "English",
+ "formats": {
+  "months": [
+   "January",
+   "February",
+   "March",
+   "April",
+   "May",
+   "June",
+   "July",
+   "August",
+   "September",
+   "October",
+   "November",
+   "December"
+  ],
+  "months_short": [
+   "Jan",
+   "Feb",
+   "Mar",
+   "Apr",
+   "May",
+   "Jun",
+   "Jul",
+   "Aug",
+   "Sep",
+   "Oct",
+   "Nov",
+   "Dec"
+  ],
+  "weekdays": [
+   "S",
+   "M",
+   "T",
+   "W",
+   "T",
+   "F",
+   "S"
+  ],
+  "monday_first": false,
+  "date": "%m/%d/%Y",
+  "month_year": "{month} {year}",
+  "day_month": "{month} {day}",
+  "day_month_year": "{month} {day}, {year}",
+  "decimal": ".",
+  "group": ",",
+  "money": "{symbol}{amount}",
+  "thousand": "{n}K",
+  "million": "{n}M"
+ },
+ "texts": {}
+}
