@@ -6,14 +6,14 @@ Windows app in Rust with egui.
 
 | Page | What it does |
 | --- | --- |
-| Início | Cash and bank balances, the mascot, this month's bills and the months ahead |
-| Painel | How much can still be spent, the month in plain sentences, limits and charts |
-| Faturas | Bills month by month. The balance only changes when a bill is paid |
-| Contas | Accounts, transfers, balance correction and a statement with the running balance |
-| Lançamentos | Every transaction, with search, filters, installments and CSV import and export |
-| Categorias | Categories and monthly limits. What is left over adds to the next month |
-| Câmbio | What the money is worth in 16 currencies, and a converter |
-| Configurações | Theme, animations, start page, mascot goals, and where the data is saved |
+| Home | Cash and bank balances, the mascot, this month's bills and the months ahead |
+| Dashboard | How much can still be spent, the month in plain sentences, limits and charts |
+| Bills | Bills month by month. The balance only changes when a bill is paid |
+| Accounts | Accounts, transfers, balance correction and a statement with the running balance |
+| Transactions | Every transaction, with search, filters, installments and CSV import and export |
+| Categories | Categories and monthly limits. What is left over adds to the next month |
+| Exchange | What the money is worth in 22 currencies, and a converter |
+| Settings | Language, main currency, theme, animations, start page, mascot goals, and where the data is saved |
 
 Clicking a transaction in any list opens it to edit or delete. Lists sort by clicking the title of a column.
 
@@ -21,7 +21,7 @@ Clicking a transaction in any list opens it to edit or delete. Lists sort by cli
 
 | Mode | How it works |
 | --- | --- |
-| Só neste PC | A local file. Export it here and import it on the phone, or the other way around |
+| Only on this PC | A local file. Export it here and import it on the phone, or the other way around |
 | Online | Your own PostgreSQL. Changes go out at once and news is checked every 10 seconds |
 
 - The connection string (`postgresql://user:password@host:port/database`) goes to the Windows Credential Manager, never to a file.
@@ -52,7 +52,8 @@ cargo test
 | `BUCKME_TEST_PG` | PostgreSQL address for the sync tests, which are skipped without it. They create and drop databases named `t_*`: never point it to a real one |
 | `BUCKME_TEST_NET=1` | Includes the test that fetches real exchange rates |
 | `BUCKME_SCREENSHOTS=<folder>` | Saves screenshots of every page there |
-| `BUCKME_DATA=<file>` | Opens the app with another data file |
+| `BUCKME_DATA=<folder>` | Opens the app with the data of another folder |
+| `BUCKME_LANGUAGE=de-DE` | Opens the app as if Windows were in that language |
 | `BUCKME_WINDOW=960x640` | Opens the app in another size |
 
 ## Structure

@@ -260,7 +260,7 @@
   "Pay": "支払う",
   "Undo": "元に戻す",
   "Marks it as unpaid again": "未払いに戻ります",
-  "Paid on {date}": "{date} に支払い済み",
+  "Paid on {date}": "支払い済み {date}",
   "Was due on {date}": "期限は {date} でした",
   "Due today": "今日が期限",
   "Due on {date}": "期限 {date}",

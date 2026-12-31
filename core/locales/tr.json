@@ -260,7 +260,7 @@
   "Pay": "Öde",
   "Undo": "Geri al",
   "Marks it as unpaid again": "Yeniden ödenmemiş olarak işaretler",
-  "Paid on {date}": "{date} tarihinde ödendi",
+  "Paid on {date}": "Ödendi: {date}",
   "Was due on {date}": "Son günü {date} idi",
   "Due today": "Son gün bugün",
   "Due on {date}": "Son gün {date}",
@@ -796,7 +796,7 @@
   "Forget the connection": "Bağlantıyı unut",
   "File": "Dosya",
   "A file that also opens on the PC": "Bilgisayarda da açılan bir dosya",
-  "From the PC or another phone": "Bilgisayardan veya başka bir telefondan",
+  "From the PC or another phone": "PC’den veya başka telefondan",
   "{n} copy kept": [
    "{n} kopya saklanıyor"
   ],
