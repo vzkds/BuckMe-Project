@@ -1,0 +1,17 @@
+target/
+out/
+*.exe
+*.apk
+
+# signing keys and settings of one machine
+*.p12
+*.jks
+.env
+local.env
+
+# user data
+dados*.json
+*copia-local*.json
+antes-do-banco-*.json
+antes-de-importar-*.json
+do-banco-*.json

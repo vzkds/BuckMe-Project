@@ -1,0 +1,25 @@
+[package]
+name = "buckme-core"
+# The version of BuckMe on every platform. Read CONTRIBUTING.md before changing it.
+version = "1.0.0"
+edition = "2021"
+description = "Rules, data and sync shared by every BuckMe app"
+
+[features]
+# The desktop app uses the TLS of the system. The phone app ships its own.
+tls-system = ["dep:native-tls", "dep:postgres-native-tls", "ureq/native-tls"]
+tls-bundled = ["dep:rustls", "dep:tokio-postgres-rustls", "dep:webpki-roots", "ureq/rustls"]
+# Sample data for the tests of the crates that use this one. Also turns network lookups off.
+test-support = []
+
+[dependencies]
+chrono = { version = "0.4.46", features = ["serde"] }
+native-tls = { version = "0.2.18", optional = true }
+postgres = { version = "0.19.15", features = ["with-chrono-0_4"] }
+postgres-native-tls = { version = "0.5.3", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"], optional = true }
+ureq = { version = "3.6.1", default-features = false }
+webpki-roots = { version = "1", optional = true }
