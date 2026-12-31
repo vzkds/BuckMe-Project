@@ -36,6 +36,6 @@ Builds for macOS, Linux and iOS are welcome, and so are fixes. Read [CONTRIBUTIN
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): use it, change it and share it for free, but not for commercial purposes. That makes the project source-available, not "open source" in the strict sense of the term.
+[PolyForm Noncommercial 1.0.0](LICENSE.md): use it, change it and share it for free, but not for commercial purposes. There is one [additional permission](NOTICE.md#additional-permission-for-businesses): companies and self-employed people may also use it, for free, to manage their own finances. Selling BuckMe or charging for it is never allowed. That makes the project source-available, not "open source" in the strict sense of the term.
 
 This is a fan project. The BuckMe name, logo and mascot belong to Rockstar Games and Take-Two Interactive, which have no connection with it, and the license does not cover them. The details are in [NOTICE.md](NOTICE.md).

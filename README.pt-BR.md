@@ -26,6 +26,6 @@ Versões para macOS, Linux e iPhone são bem-vindas, assim como correções. O c
 
 ## Licença
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): pode usar, mudar e compartilhar de graça, mas não para fins comerciais.
+[PolyForm Noncommercial 1.0.0](LICENSE.md): pode usar, mudar e compartilhar de graça, mas não para fins comerciais. Há uma [permissão a mais](NOTICE.md#additional-permission-for-businesses): empresas e autônomos também podem usar o BuckMe, de graça, para controlar as próprias finanças. Vender o app, ou cobrar por ele, continua proibido.
 
 É um projeto de fã. O nome, o logo e o mascote do BuckMe são da Rockstar Games e da Take-Two Interactive, que não têm nenhuma ligação com ele, e a licença não vale para essas partes. Os detalhes estão em [NOTICE.md](NOTICE.md).

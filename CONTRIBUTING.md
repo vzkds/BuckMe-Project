@@ -50,4 +50,4 @@ The Android signing key stays out of the repository. The workflow reads it from 
 
 ## License of contributions
 
-By contributing you agree that your work is distributed under the [license of the project](LICENSE.md). Only send code and images that you have the right to share.
+By contributing you agree that your work is distributed under the [license of the project](LICENSE.md), including the [additional permission for businesses](NOTICE.md#additional-permission-for-businesses). Only send code and images that you have the right to share.
