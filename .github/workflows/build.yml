@@ -1,0 +1,159 @@
+# Tests and builds BuckMe for Windows and Android on every change and pull request.
+# A version tag (v1.0.0) also publishes the files on the releases page.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    name: Core and mobile tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      # disposable database that only exists during the test
+      BUCKME_TEST_PG: postgresql://postgres:test@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            core/target
+            mobile/target
+          key: test-${{ hashFiles('*/Cargo.lock') }}
+      - run: cargo test --features tls-system
+        working-directory: core
+      - run: cargo test --features tls-bundled
+        working-directory: core
+      - run: cargo test
+        working-directory: mobile
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: windows-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: cargo test
+      - name: Build BuckMe.exe
+        env:
+          # without this the app would ask the user to install Visual C++
+          RUSTFLAGS: -Ctarget-feature=+crt-static
+        run: |
+          export BUCKME_BUILD="$(sh ../build-number.sh)"
+          cargo build --release
+          mkdir -p ../out
+          cp target/release/BuckMe.exe ../out/BuckMe-Windows.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BuckMe-Windows
+          path: out/BuckMe-Windows.exe
+          if-no-files-found: error
+
+  android:
+    name: Android (ARM64, x86 and x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            mobile/target/*-linux-android
+          key: android-${{ hashFiles('mobile/Cargo.lock') }}
+      - run: rustup target add aarch64-linux-android i686-linux-android x86_64-linux-android
+      # Pull requests from forks cannot see the key: their APK gets a temporary signature,
+      # good for testing, but it does not install over the official app.
+      - name: Signing key
+        id: signing
+        env:
+          KEY_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_BASE64" ] && [ -n "$KEY_PASSWORD" ]; then
+            mkdir -p "$RUNNER_TEMP/signing"
+            printf %s "$KEY_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/signing/buckme.p12"
+            printf %s "$KEY_PASSWORD" | tr -d '\r\n ' > "$RUNNER_TEMP/signing/password.txt"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No official key here: this APK has a temporary signature."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export KEYSTORE="$RUNNER_TEMP/signing/buckme.p12" KEYSTORE_PASSWORD_FILE="$RUNNER_TEMP/signing/password.txt"
+          OUTPUT="$PWD/out/BuckMe-Android.apk" bash mobile/build.sh
+      - name: Delete the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BuckMe-Android
+          path: out/BuckMe-Android.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version and the signature
+        env:
+          SIGNED: ${{ needs.android.outputs.signed }}
+        run: |
+          version="v$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)"
+          [ "$version" = "$GITHUB_REF_NAME" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but the app says $version."; exit 1; }
+          [ "$SIGNED" = true ] || { echo "::error::The ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD secrets are missing."; exit 1; }
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* LICENSE.md NOTICE.md THIRD_PARTY_LICENSES.md --verify-tag --title "BuckMe ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md --generate-notes
