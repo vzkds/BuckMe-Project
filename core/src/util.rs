@@ -265,6 +265,16 @@ pub fn month_label(ym: YearMonth) -> String {
     fill(&formats().month_year, &[("month", &month_name(ym.1)), ("year", &ym.0)])
 }
 
+/// The same for the middle of a sentence: "janeiro 2027".
+pub fn month_label_in_text(ym: YearMonth) -> String {
+    fill(&formats().month_year, &[("month", &month_in_text(ym.1)), ("year", &ym.0)])
+}
+
+/// Shows how to type an amount: "0.00", "0,00" or "0" in yen.
+pub fn zero_sample() -> String {
+    if main_currency().decimals == 0 { "0".into() } else { format!("0{}00", formats().decimal) }
+}
+
 /// Rounds up to a "nice" value for the axis (in cents).
 pub fn nice_ceil(cents: i64) -> i64 {
     let v = (cents as f64 / 100.0).max(1.0);

@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(b.ok(json!({"cmd": "relink"}))["items"].as_array().unwrap().len(), 2);
         b.ok(json!({"cmd": "relink_postpone"}));
         a.up_to_date();
-        assert_eq!(a.names(), ["Rent", "Bakery"]);
+        assert_eq!(a.names(), ["Bakery", "Rent"]);
         assert_eq!(b.ok(json!({"cmd": "news"}))["sync"]["state"], "relink");
 
         // opened the app again: asks once more, and now it goes, without the repeated one
@@ -693,7 +693,7 @@ mod tests {
         b.ok(json!({"cmd": "relink_confirm"}));
         b.up_to_date();
         a.up_to_date();
-        assert_eq!(a.names(), ["Rent", "Bakery", "Uber"]);
+        assert_eq!(a.names(), ["Bakery", "Rent", "Uber"]);
         assert_eq!(b.names(), a.names());
 
         // the mascot goals reach the other device

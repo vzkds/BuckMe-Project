@@ -127,8 +127,12 @@ impl FinApp {
             paint_icon(ui, icon, q.shrink(7.0), color);
             let x = q.right() + 12.0;
             let pt = ui.painter().with_clip_rect(Rect::from_min_max(pos2(x, row.top()), pos2(row.right() - 6.0, row.bottom())));
-            let a = galley(ui, f.title.as_str(), 14.0, 620.0, p.ink);
-            let b = galley(ui, f.banknote.as_str(), 12.0, 450.0, p.sub);
+            let width = row.right() - 6.0 - x;
+            let a = galley_within(ui, &f.title, 14.0, 620.0, p.ink, width);
+            let b = galley_within(ui, &f.banknote, 12.0, 450.0, p.sub, width);
+            if a.elided || b.elided {
+                resp.clone().on_hover_text(format!("{}. {}", f.title, f.banknote));
+            }
             let y = row.center().y - (a.size().y + b.size().y + 1.0) / 2.0;
             let y2 = y + a.size().y + 1.0;
             pt.galley(pos2(x, y), a, p.ink);

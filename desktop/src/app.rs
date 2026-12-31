@@ -246,10 +246,11 @@ fn csv_column(header: &[String], name: &str) -> Option<usize> {
 
 impl FinApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install(&cc.egui_ctx);
         let dark_theme = cc.egui_ctx.system_theme() == Some(egui::Theme::Dark);
         let (local_copy_file, adopted) = local_copy_file();
         i18n::set_language(&Preferences::read(&local_copy_file).language, &system_language());
+        // after the language, which chooses the fonts
+        theme::install(&cc.egui_ctx);
         let (local_copy, mut notice) = load(&local_copy_file);
         if let Err(e) = adopted {
             notice = Some(t!("Could not bring the data of the previous version: {error}", error = e));
@@ -258,6 +259,9 @@ impl FinApp {
         let cloud = Cloud::new(&local_copy, cc.egui_ctx.clone());
         let mut app = Self::build(&cc.egui_ctx, local_copy, local_copy_file, cloud, dark_theme);
         app.status = status;
+        if theme::has_east_asian_text(&app.data) {
+            theme::east_asian_fonts(&cc.egui_ctx);
+        }
         // First run: asks right away where to keep the data.
         if app.cloud.needs_setup() {
             app.open(Dialog::Mode);
@@ -1976,6 +1980,69 @@ mod shots {
             shot(&mut j, "home-in-dollars");
             j.state_mut().data.currency = "BRL".into();
         }
+    }
+
+    /// The scene of the README animation: one frame every 80 ms.
+    #[test]
+    fn shoot_tour() {
+        let Some(folder) = std::env::var_os("BUCKME_SCREENSHOTS").map(PathBuf::from) else { return };
+        assert!(std::env::var_os("BUCKME_DATA").is_some(), "point BUCKME_DATA to sample data");
+        type Screen = egui_kittest::Harness<'static, FinApp>;
+        let mut j: Screen = egui_kittest::Harness::builder().with_size(vec2(1280.0, 840.0)).with_step_dt(0.04).wgpu().build_eframe(|cc| FinApp::new(cc));
+        let ctx = j.ctx.clone();
+        j.state_mut().set_dark(&ctx, false);
+        j.run_steps(30);
+        std::thread::scope(|save| {
+            let (mut mouse, mut frame) = (pos2(760.0, 560.0), 0);
+            let mut film = |j: &mut Screen, to: egui::Pos2, frames: usize| {
+                let from = mouse;
+                for i in 1..=frames {
+                    let k = i as f32 / frames as f32;
+                    mouse = from + (to - from) * (k * k * (3.0 - 2.0 * k));
+                    j.hover_at(mouse);
+                    j.run_steps(2);
+                    let (img, path) = (j.render().unwrap(), folder.join(format!("tour-{frame:03}.png")));
+                    save.spawn(move || img.save(path).unwrap());
+                    frame += 1;
+                }
+            };
+            let place = |j: &Screen, name: &str| j.get_all_by_label(name).next().unwrap_or_else(|| panic!("{name}")).rect();
+            let click = |j: &mut Screen, at: egui::Pos2| {
+                j.drag_at(at);
+                j.step();
+                j.drop_at(at);
+            };
+            film(&mut j, pos2(760.0, 560.0), 12);
+            let at = place(&j, "Expense").center();
+            film(&mut j, at, 9);
+            click(&mut j, at);
+            film(&mut j, at, 7);
+            for (field, text) in [("Amount ($)", "18.50"), ("What was it?", "Taco Truck")] {
+                let at = place(&j, field).left_bottom() + vec2(60.0, 24.0);
+                film(&mut j, at, 6);
+                click(&mut j, at);
+                for c in text.chars() {
+                    j.event(egui::Event::Text(c.into()));
+                    film(&mut j, at, 1);
+                }
+                film(&mut j, at, 4);
+            }
+            for (name, stay) in [("Save", 14), ("Dashboard", 20), ("Charts", 20), ("Bills", 18), ("Categories", 16)] {
+                let at = place(&j, name).center();
+                film(&mut j, at, 8);
+                click(&mut j, at);
+                film(&mut j, at, stay);
+            }
+            let at = pos2(33.0, 840.0 - 33.0);
+            film(&mut j, at, 8);
+            click(&mut j, at);
+            film(&mut j, at, 16);
+            let at = place(&j, "Home").center();
+            film(&mut j, at, 8);
+            click(&mut j, at);
+            film(&mut j, pos2(760.0, 560.0), 26);
+        });
+        assert!(j.state().data.transactions.iter().any(|t| t.description == "Taco Truck" && t.amount_cents == 18_50));
     }
 
     /// The four moods side by side, frame by frame.

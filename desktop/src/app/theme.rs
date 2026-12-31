@@ -140,6 +140,14 @@ pub fn galley(ui: &Ui, text: impl Into<String>, size: f32, weight: f32, color: C
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+/// One line that ends in "…" when it does not fit.
+pub fn galley_within(ui: &Ui, text: &str, size: f32, weight: f32, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.append(text, 0.0, text_format(size, weight, color, 0.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
 pub fn text_format(size: f32, weight: f32, color: Color32, spacing: f32) -> TextFormat {
     TextFormat {
         font_id: FontId::proportional(size),
@@ -290,6 +298,12 @@ pub fn east_asian_fonts(ctx: &egui::Context) {
     }
 }
 
+/// Someone may write in Japanese and use the app in another language.
+pub fn has_east_asian_text(data: &crate::model::Data) -> bool {
+    let names = data.categories.iter().map(|c| &c.name).chain(data.accounts.iter().map(|a| &a.name));
+    names.chain(data.transactions.iter().map(|t| &t.description)).any(|s| s.chars().any(|c| ('\u{2e80}'..='\u{9fff}').contains(&c)))
+}
+
 pub fn install(ctx: &egui::Context) {
     egui_extras::install_image_loaders(ctx);
 
@@ -305,6 +319,8 @@ pub fn install(ctx: &egui::Context) {
             s.spacing.combo_height = 320.0;
             s.spacing.menu_margin = egui::Margin::same(6);
             s.interaction.tooltip_delay = 0.25;
+            // a click on the text of a card has to open the card
+            s.interaction.selectable_labels = false;
             use egui::TextStyle::*;
             s.text_styles.insert(Body, FontId::proportional(13.0));
             s.text_styles.insert(Button, FontId::proportional(13.0));

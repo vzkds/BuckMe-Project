@@ -567,6 +567,7 @@
   "See bills": "Ver facturas",
   "All paid": "Todo pagado",
   "+ {amount} overdue": "+ {amount} atrasados",
+  "Total": "Total",
   "Your money": "Tu dinero",
   "Your money · next mood at {amount}": "Tu dinero · próximo ánimo en {amount}",
   "Next months": "Próximos meses",

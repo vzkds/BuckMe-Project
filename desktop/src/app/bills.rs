@@ -32,7 +32,7 @@ impl FinApp {
                 let r = take_row(ui, 66.0);
                 let r = Rect::from_min_max(r.min, pos2(r.right() - 6.0, r.bottom()));
                 let sel = ym == self.month;
-                let resp = card_button(ui, r, ("bill_month", ym), t!("Bills of {month}", month = month_label(ym)));
+                let resp = card_button(ui, r, ("bill_month", ym), t!("Bills of {month}", month = month_label_in_text(ym)));
                 if sel {
                     card_bg(ui, r, p.tint, egui::Stroke::new(1.0, p.sub));
                 }

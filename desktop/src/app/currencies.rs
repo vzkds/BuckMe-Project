@@ -166,7 +166,7 @@ impl FinApp {
         two(
             &mut c,
             14.0,
-            |ui| labeled(ui, t!("Amount"), |ui| { text_input(ui, &mut e.amount, "0,00", 42.0); }),
+            |ui| labeled(ui, t!("Amount"), |ui| { text_input(ui, &mut e.amount, &zero_sample(), 42.0); }),
             |ui| labeled(ui, t!("From"), |ui| currency_combo(ui, "converter_from", &mut e.from, 42.0)),
         );
         c.add_space(12.0);

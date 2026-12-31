@@ -96,7 +96,7 @@ impl FinApp {
         let month = Self::current_month();
         let f = self.data.bills_in(month);
         let overdue_total = self.data.overdue(month);
-        let name = t!("Open the bills of {month}", month = month_label(month));
+        let name = t!("Open the bills of {month}", month = month_label_in_text(month));
         let resp = ui
             .interact(rect, ui.scope_id().with("this_month"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -131,7 +131,7 @@ impl FinApp {
         }
 
         let mut x = i.right();
-        for (v, label) in [(money_text(f.total), "Total"), (money_text(f.paid), t!("Already paid")), (f.installments.to_string(), t!("Bills"))] {
+        for (v, label) in [(money_text(f.total), t!("Total")), (money_text(f.paid), t!("Already paid")), (f.installments.to_string(), t!("Bills"))] {
             let a = text_at(ui, pos2(x, i.bottom()), egui::Align2::RIGHT_BOTTOM, v, 16.0, 660.0, PURE_WHITE);
             let b = text_at(ui, pos2(x, a.top() - 1.0), egui::Align2::RIGHT_BOTTOM, label, 12.0, 520.0, HERO_TEXT);
             x = a.left().min(b.left()) - 28.0;
@@ -209,7 +209,7 @@ impl FinApp {
             let ym = add_months(Self::current_month(), i + 1);
             let f = self.data.bills_in(ym);
             let r = Rect::from_min_size(pos2(rect.left(), top + i as f32 * (h + g)), vec2(rect.width(), h));
-            if card_button(ui, r, ("month", ym), t!("Open the bills of {month}", month = month_label(ym))).clicked() {
+            if card_button(ui, r, ("month", ym), t!("Open the bills of {month}", month = month_label_in_text(ym))).clicked() {
                 open = Some(ym);
             }
             let x = r.left() + 22.0;
@@ -238,7 +238,7 @@ impl FinApp {
         c.label(big(money_text(f.missing()), if rect.width() < 300.0 { 27.0 } else { 34.0 }, p.ink));
         c.add_space(4.0);
         let sub = match last {
-            Some(ym) => t!("{bills} until {month}", bills = bill_count(f.open_count), month = month_label(ym)),
+            Some(ym) => t!("{bills} until {month}", bills = bill_count(f.open_count), month = month_label_in_text(ym)),
             None => t!("Nothing to pay.").into(),
         };
         c.add(egui::Label::new(rt(sub, 13.0, 500.0, p.sub)).wrap());

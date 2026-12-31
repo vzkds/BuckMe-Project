@@ -406,7 +406,7 @@ impl FinApp {
             two(
                 ui,
                 gap,
-                |ui| labeled(ui, &in_currency(amount), |ui| focus_if(text_input(ui, &mut f.amount, "0,00", h), focus)),
+                |ui| labeled(ui, &in_currency(amount), |ui| focus_if(text_input(ui, &mut f.amount, &zero_sample(), h), focus)),
                 |ui| labeled(ui, date_and_name, |ui| date_field(ui, &mut f.date, h, None)),
             );
             ui.add_space(gap);
@@ -612,7 +612,7 @@ impl FinApp {
                 gap,
                 |ui| {
                     labeled(ui, &in_currency(if fix { t!("Right balance") } else { t!("Amount") }), |ui| {
-                        focus_if(text_input(ui, &mut f.amount, "0,00", h), focus)
+                        focus_if(text_input(ui, &mut f.amount, &zero_sample(), h), focus)
                     })
                 },
                 |ui| {
@@ -666,7 +666,7 @@ impl FinApp {
             ui.add_space(14.0);
             labeled(ui, t!("Type"), |ui| kind_combo(ui, "new_account_kind", &mut f.kind, 42.0));
             ui.add_space(14.0);
-            labeled(ui, t!("Current balance (optional)"), |ui| text_input(ui, &mut f.initial, "0,00", 42.0));
+            labeled(ui, t!("Current balance (optional)"), |ui| text_input(ui, &mut f.initial, &zero_sample(), 42.0));
             error_line(ui, &f.error);
             modal_footer(ui, t!("Create account"), Btn::Primary, false)
         });

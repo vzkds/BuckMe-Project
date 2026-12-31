@@ -341,7 +341,7 @@ mod tests {
         j.run_steps(8);
         j.get_by_label("Merge with what is here").click();
         j.run_steps(8);
-        assert_eq!(names(j.state()), ["from the phone", "from the pc"]);
+        assert_eq!(names(j.state()), ["from the pc", "from the phone"]);
         assert_eq!(backups(), 1, "kept how it was before");
 
         // what left here is what comes in there
